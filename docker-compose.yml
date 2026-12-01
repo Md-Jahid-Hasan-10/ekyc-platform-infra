@@ -1,0 +1,232 @@
+name: ekyc-platform
+
+# The local development stack for the eKYC platform.
+#
+# Core services: Postgres, Kafka (KRaft), Redis, Mailpit.
+# Observability services: Prometheus, Loki, Grafana (task 1.6).
+#
+# The KRaft environment block below is NOT optional and must not be "simplified".
+# apache/kafka:3.9.0 does not self-configure. Without the explicit
+# KAFKA_PROCESS_ROLES / KAFKA_CONTROLLER_QUORUM_VOTERS / listener block the
+# container starts and then hangs forever on TimeoutException without ever
+# becoming a broker.
+#
+# The controller listener is on port 29093, NOT 9093. The controller must be on
+# a separate port from the broker listener, and the advertised listener must be
+# reachable by the CLIENT ON THE HOST — not only by other containers. Getting
+# this wrong fails in two different ways: the host-side CLI and the app each
+# break for a different reason, which is very hard to debug.
+#
+# See MASTER.md task 1.1 and decision D21.
+#
+# Do not substitute confluentinc/cp-kafka. The image must be apache/kafka:3.9.0
+# because that is the same image the Testcontainers tests use — using a
+# different one means the tests exercise a different broker than production.
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: ekyc-postgres
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-ek_admin}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-ek_admin}
+      POSTGRES_DB: ${POSTGRES_DB:-ekyc}
+      # Deterministic collation so index ordering does not change between
+      # machines. The fuzzy name matcher (task 8.11) depends on a stable
+      # collation to give repeatable results.
+      POSTGRES_INITDB_ARGS: "--encoding=UTF8 --locale=C"
+    volumes:
+      # The init scripts run ONCE, on first boot of an empty data directory.
+      # Changing init/01-schemas.sql later requires `docker compose down -v`.
+      - ./init:/docker-entrypoint-initdb.d:ro
+      - postgres-data:/var/lib/postgresql/data
+    ports:
+      - "${POSTGRES_PORT:-5432}:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-ek_admin} -d ${POSTGRES_DB:-ekyc}"]
+      interval: 5s
+      timeout: 5s
+      # 12 tries * 5s = 60s. The Stage 1 gate requires every container healthy
+      # within 60 seconds.
+      retries: 12
+      start_period: 10s
+    networks:
+      - ekyc
+
+  kafka:
+    image: apache/kafka:3.9.0
+    container_name: ekyc-kafka
+    environment:
+      # --- the verified KRaft block: use verbatim ---
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_LISTENERS: PLAINTEXT://:9092,CONTROLLER://:29093
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://localhost:9092
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@localhost:29093
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
+      CLUSTER_ID: ${KAFKA_CLUSTER_ID:-5L6g3nShT-eMCtK--X86sw}
+      # --- end verified block ---
+      #
+      # Single-node KRaft needs the replication factors above set to 1,
+      # otherwise the internal __consumer_offsets and __transaction_state
+      # topics cannot be created and the broker never becomes ready.
+    ports:
+      - "${KAFKA_PORT:-9092}:9092"
+    volumes:
+      - kafka-data:/var/lib/kafka/data
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/kafka/bin/kafka-topics.sh --bootstrap-server localhost:9092 --list >/dev/null 2>&1"]
+      interval: 5s
+      timeout: 10s
+      retries: 12
+      start_period: 15s
+    networks:
+      - ekyc
+
+  # Creates the platform's Kafka topics (task 1.4). A one-shot service: it
+  # runs the topic script against the broker and exits.
+  #
+  # It is NOT in init/. That directory is Postgres's docker-entrypoint-initdb.d
+  # mount, and Postgres executes everything in it on first boot -- so a Kafka
+  # script sitting there is run by Postgres, fails because the Kafka CLI is
+  # not in the Postgres image, and takes the database down with it.
+  #
+  # WHY IT USES THE HOST NETWORK
+  #
+  # The broker advertises PLAINTEXT://localhost:9092 (decision D21), because
+  # that is the address a client on the host can reach. A container on the
+  # compose network that dials "kafka:9092" gets the bootstrap connection
+  # from the broker, but the broker then hands back "localhost:9092" as the
+  # address to talk to -- which in that container means ITSELF. The handshake
+  # never completes and the topic script hangs in its wait loop until the
+  # 120 second timeout, having created nothing.
+  #
+  # network_mode: host removes that mismatch: inside this container
+  # "localhost:9092" is the same endpoint the broker advertises. It is a
+  # Linux-only setting, which is fine for a local development stack.
+  kafka-init:
+    image: apache/kafka:3.9.0
+    container_name: ekyc-kafka-init
+    depends_on:
+      kafka:
+        condition: service_healthy
+    network_mode: host
+    environment:
+      KAFKA_BOOTSTRAP_SERVERS: localhost:9092
+      KAFKA_HOME: /opt/kafka
+    volumes:
+      - ./kafka:/scripts:ro
+    entrypoint: ["bash", "/scripts/03-kafka-topics.sh"]
+    restart: "no"
+
+  redis:
+    image: redis:7-alpine
+    container_name: ekyc-redis
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - redis-data:/data
+    ports:
+      - "${REDIS_PORT:-6379}:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+      start_period: 5s
+    networks:
+      - ekyc
+
+  mailpit:
+    image: axllent/mailpit:latest
+    container_name: ekyc-mailpit
+    environment:
+      MP_SMTP_AUTH_ACCEPT_ANY: 1
+      MP_SMTP_AUTH_ALLOW_INSECURE: 1
+      MP_MAX_MESSAGES: 5000
+    ports:
+      - "${MAILPIT_SMTP_PORT:-1025}:1025"
+      - "${MAILPIT_UI_PORT:-8025}:8025"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q --spider http://localhost:8025/livez || exit 1"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+      start_period: 5s
+    networks:
+      - ekyc
+
+  # --- Observability (task 1.6) -------------------------------------------
+  #
+  # Prometheus, Loki and Grafana. The provisioning files that wire them
+  # together are prometheus/prometheus.yml, loki/loki-config.yml and
+  # grafana/provisioning/. Grafana comes up with both datasources already
+  # configured -- no clicking required.
+  #
+  # The dashboards directory is deliberately empty. The real dashboards are
+  # task 9.13 and they arrive later.
+
+  prometheus:
+    image: prom/prometheus:v2.53.0
+    container_name: ekyc-prometheus
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=7d
+    volumes:
+      - ./prometheus:/etc/prometheus:ro
+      - prometheus-data:/prometheus
+    ports:
+      - "${PROMETHEUS_PORT:-9090}:9090"
+    networks:
+      - ekyc
+
+  loki:
+    image: grafana/loki:3.1.1
+    container_name: ekyc-loki
+    command: ["-config.file=/etc/loki/loki-config.yml"]
+    volumes:
+      - ./loki:/etc/loki:ro
+      - loki-data:/loki
+    ports:
+      - "${LOKI_PORT:-3100}:3100"
+    networks:
+      - ekyc
+
+  grafana:
+    image: grafana/grafana:11.2.0
+    container_name: ekyc-grafana
+    depends_on:
+      - prometheus
+      - loki
+    environment:
+      GF_SECURITY_ADMIN_USER: ${GRAFANA_ADMIN_USER:-admin}
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-admin}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
+    volumes:
+      - ./grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./grafana/dashboards:/var/lib/grafana/dashboards:ro
+      - grafana-data:/var/lib/grafana
+    ports:
+      - "${GRAFANA_PORT:-3000}:3000"
+    networks:
+      - ekyc
+
+networks:
+  ekyc:
+    name: ekyc
+    driver: bridge
+
+volumes:
+  postgres-data:
+  kafka-data:
+  redis-data:
+  prometheus-data:
+  loki-data:
+  grafana-data:
