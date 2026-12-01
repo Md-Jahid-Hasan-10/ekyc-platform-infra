@@ -37,8 +37,8 @@ services:
   # The two deployables and the web app, run from source.
   #
   # These services are NOT in docker-compose.yml. They are local-development
-  # conveniences: the base file describes the four infrastructure services
-  # that everything else depends on, and these three are added here so that
+  # conveniences: the base file describes the infrastructure services that
+  # everything else depends on, and these three are added here so that
   # `docker compose up -d` still brings up exactly the infrastructure stack
   # when you only want that.
   #
@@ -75,6 +75,12 @@ services:
       EKYC_ENCRYPTION_MASTER_KEY: ${EKYC_ENCRYPTION_MASTER_KEY}
       EKYC_JWT_SECRET: ${EKYC_JWT_SECRET}
       EKYC_LOG_LEVEL: ${EKYC_LOG_LEVEL:-INFO}
+      # The API's logs go to Loki and its metrics are scraped by Prometheus.
+      # Both addresses are the IN-NETWORK ones, because the API runs in a
+      # container: Loki is reachable as "loki:3100", not "localhost:3100".
+      EKYC_LOKI_URL: http://loki:3100
+      EKYC_LOKI_PUSH_URL: http://loki:3100/loki/api/v1/push
+      MANAGEMENT_ENDPOINTS_WEB_EXPOSURE_INCLUDE: health,info,prometheus,metrics
     command: ["./mvnw", "spring-boot:run"]
     ports:
       - "${EKYC_API_PORT:-8080}:8080"
@@ -106,6 +112,10 @@ services:
       EKYC_REDIS_PORT: ${REDIS_PORT:-6379}
       EKYC_ENCRYPTION_MASTER_KEY: ${EKYC_ENCRYPTION_MASTER_KEY}
       EKYC_LOG_LEVEL: ${EKYC_LOG_LEVEL:-INFO}
+      # The worker's logs go to Loki. It exposes no metrics endpoint — see the
+      # note at the top of prometheus/prometheus.yml.
+      EKYC_LOKI_URL: http://loki:3100
+      EKYC_LOKI_PUSH_URL: http://loki:3100/loki/api/v1/push
     # The worker is NOT a web application — it exposes no HTTP port. It is
     # given none here on purpose.
     command: ["./mvnw", "spring-boot:run"]

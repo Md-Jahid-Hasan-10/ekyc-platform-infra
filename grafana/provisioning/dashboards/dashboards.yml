@@ -1,0 +1,24 @@
+# Grafana dashboard provisioning.
+#
+# Points Grafana at the grafana/dashboards/ directory. Any dashboard JSON
+# dropped there is loaded automatically -- no import, no API call.
+#
+# There are NO dashboards in this repository yet. The real dashboards are
+# task 9.13. This file only establishes the provider so that task 9.13 is a
+# matter of adding JSON files, not wiring.
+
+apiVersion: 1
+
+providers:
+  - name: ekyc
+    orgId: 1
+    folder: eKYC
+    folderUid: ekyc
+    type: file
+    disableDeletion: false
+    # Keep the provisioned dashboards in step with the files on disk.
+    updateIntervalSeconds: 30
+    allowUiUpdates: true
+    options:
+      path: /var/lib/grafana/dashboards
+      foldersFromFilesStructure: false

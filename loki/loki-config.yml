@@ -1,0 +1,169 @@
+# Minimal single-binary Loki configuration.
+#
+# Accepts pushes on :3100 and stores them in a local filesystem target.
+# This is a development configuration -- it has no replication, no object
+# storage and no retention policy beyond the filesystem.
+#
+# The retention story is deliberate and separate: the AUDIT retention job
+# (task 5.10, 1825-day floor per tenant) is a database concern and lives in
+# the worker's `audit` schema. It has nothing to do with Loki's log
+# retention, which is only a debugging convenience here.
+#
+# ON THE SCHEMA VERSION
+#
+# Loki 3.x requires schema v13 with the `tsdb` index type whenever structured
+# metadata is enabled, which it is by default. The older combination
+# (v11 + boltdb-shipper) is rejected at start-up with a validation error.
+# The structured metadata is what carries the correlation id on the platform
+# logs, so it stays enabled and the storage schema is the modern one.
+#
+# Note this replaces the "filesystem boltdb-shipper target" wording in
+# MASTER.md task 1.6: boltdb-shipper was the only option when that task was
+# written. `tsdb` on a filesystem target is the equivalent today and is what
+# actually starts.
+#
+# ON THE PUSH FORMAT
+#
+# The platform's own log shipper should POST UNCOMPRESSED JSON to
+# /loki/api/v1/push with Content-Type: application/json and NO
+# Content-Encoding header. The body is:
+#
+#   {"streams":[{"stream":{"job":"x"},"values":[["<ns>","line"]]}]}
+#
+# Two ways to get this wrong, and BOTH of them fail silently -- the endpoint
+# answers 204 and the line never shows up in a query:
+#
+#   * The single-stream shorthand {"stream":...,"values":...}. It parses
+#     without error but yields zero streams, so nothing is written and
+#     nothing is logged.
+#
+#   * Snappy-compressing the body. Loki accepts a Snappy body, but only on
+#     the protobuf path: with Content-Type: application/json the JSON
+#     decoder runs first and never decompresses. Send it with a protobuf
+#     Content-Type and it fails with a JSON parse error against binary
+#     data. Content-Encoding: identity is rejected outright with
+#     "Content-Encoding \"identity\" not supported".
+#
+# check-loki-push.sh in this directory does a push and a query back and
+# fails loudly if the line does not come out.
+
+auth_enabled: false
+
+server:
+  http_listen_port: 3100
+  grpc_listen_port: 9096
+  log_level: info
+
+common:
+  # The address the ring advertises for this instance. It must be resolvable
+  # and reachable by the other Loki components. 127.0.0.1 works inside a
+  # single-binary container.
+  instance_addr: 127.0.0.1
+  path_prefix: /loki
+  storage:
+    filesystem:
+      chunks_directory: /loki/chunks
+      rules_directory: /loki/rules
+  replication_factor: 1
+  ring:
+    kvstore:
+      store: inmemory
+    # Zone awareness is ON and the zone is named "zone-a".
+    #
+    # There is only one zone in this development stack, so zone awareness
+    # buys nothing -- but it does need to be CONSISTENT. The ingester's
+    # lifecycler block below must agree on both halves (awareness on, zone
+    # named "zone-a"). This is the single nastiest failure in this file,
+    # because it fails completely SILENTLY.
+    #
+    # What happens when the zone is empty or the two sides disagree: the
+    # ingester joins the ring "with no tokens", never receives any, and logs
+    # "failed to get token ranges for ingester: zone not set" once a minute.
+    # The distributor then has no ingester to route a stream to, so the push
+    # endpoint answers 204 and every query comes back empty. Nothing is
+    # logged at the push site.
+    #
+    # The give-away is that the ingester ring has no token count at all:
+    #   ring_member_tokens_owned{name="ingester"}   <-- absent
+    # while the sibling rings show 1. The distributor ring is unaffected.
+    zone_awareness_enabled: true
+    instance_availability_zone: zone-a
+
+schema_config:
+  configs:
+    - from: 2024-01-01
+      store: tsdb
+      object_store: filesystem
+      schema: v13
+      index:
+        prefix: index_
+        period: 24h
+
+storage_config:
+  tsdb_shipper:
+    active_index_directory: /loki/tsdb-index
+    cache_location: /loki/tsdb-cache
+  filesystem:
+    directory: /loki/chunks
+
+ingester:
+  # The ingester's lifecycler has its own ring configuration, separate from
+  # `common.ring` above. The two must AGREE about zone awareness.
+  #
+  # In Loki 3.x the availability zone lives on the ingester's lifecycler.
+  # It is NOT a field of `common.ring`, NOT a field of `common`, and NOT
+  # inside `limits_config` -- all three are rejected at start-up with
+  # "field not found in type". It is a top-level `ingester` block.
+  #
+  # Turning zone awareness ON here while `common.ring` has it OFF is the
+  # second half of the silent-drop bug. The ingester registers itself under
+  # a zone but the distributor's ring view has no zones, so the replication
+  # set for a stream comes back empty and every entry is discarded without
+  # an error: the push endpoint answers 204, every query comes back empty.
+  #
+  # The availability zone MUST be non-empty and MUST match the zone in
+  # `common.ring.instance_availability_zone` above. With an empty zone the
+  # ingester joins the ring with no tokens, never receives any, and logs
+  # "failed to get token ranges for ingester: zone not set" once a minute.
+  # The distributor then has nothing to route to and every write is dropped
+  # silently.
+  #
+  # The give-away, again, is that the ingester ring has no token count:
+  #   ring_member_tokens_owned{name="ingester"}   <-- absent
+  # while the compactor and scheduler rings show 1.
+  lifecycler:
+    ring:
+      zone_awareness_enabled: true
+    availability_zone: zone-a
+
+limits_config:
+  # The platform logs structured JSON with a correlation id. Allow the label
+  # set to grow enough to carry it.
+  max_label_names_per_series: 30
+  max_label_name_length: 1024
+  max_label_value_length: 4096
+  reject_old_samples: false
+  allow_structured_metadata: true
+  volume_enabled: true
+
+  # Local development only: keep a short window so the disk does not fill.
+  retention_period: 168h
+
+compactor:
+  working_directory: /loki/compactor
+  retention_enabled: true
+  delete_request_store: filesystem
+
+ruler:
+  storage:
+    type: local
+    local:
+      directory: /loki/rules
+  rule_path: /loki/rules-temp
+  ring:
+    kvstore:
+      store: inmemory
+  enable_api: true
+
+analytics:
+  reporting_enabled: false

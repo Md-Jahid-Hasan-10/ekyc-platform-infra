@@ -1,0 +1,45 @@
+# Prometheus scrape configuration.
+#
+# Scrape interval is 15s, per MASTER.md task 1.6.
+#
+# ON SCOPING THE WORKER
+#
+# The API exposes /actuator/prometheus over HTTP and is scraped here. The
+# worker does NOT -- it has no servlet web stack at all, so it has no
+# /actuator/prometheus and no HTTP port to scrape (see the worker's
+# application.yml and the note in its pom.xml: adding spring-boot-starter-web
+# would silently turn it into a second API server).
+#
+# Scrape a URL that the worker does not serve and Prometheus will report the
+# target as DOWN forever, which looks like a broken worker but is actually a
+# broken config. So the worker is NOT listed as an HTTP scrape target here.
+#
+# The worker's metrics are exposed over JMX. Reaching them from Prometheus
+# needs the JMX exporter (a Java agent) or a Prometheus JMX exporter sidecar.
+# That is deliberately out of scope for task 1.6 -- it is a Stage 9/10
+# concern (task 9.13 builds the dashboards), and it does not block any
+# current gate. Until then the worker's health is observed through its logs
+# (Loki) and through the Kafka consumer-lag metrics that the API's outbox
+# publisher exposes.
+
+global:
+  scrape_interval: 15s
+  evaluation_interval: 15s
+  external_labels:
+    env: sandbox
+    platform: ekyc
+
+scrape_configs:
+  - job_name: prometheus
+    static_configs:
+      - targets: ["localhost:9090"]
+
+  - job_name: ekyc-api
+    metrics_path: /actuator/prometheus
+    static_configs:
+      - targets: ["api:8080"]
+        labels:
+          deployable: ekyc-api
+
+  # The worker is intentionally absent. See the note at the top of this file.
+  # It exposes no HTTP endpoint to scrape.

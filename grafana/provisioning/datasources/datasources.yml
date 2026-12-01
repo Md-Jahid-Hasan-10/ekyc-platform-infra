@@ -1,0 +1,34 @@
+# Grafana datasource provisioning.
+#
+# Grafana is provisioned from this file at start-up, so a fresh Grafana comes
+# up with its datasources already wired and no manual clicking. That is the
+# gate for task 1.6.
+
+apiVersion: 1
+
+datasources:
+  - name: Prometheus
+    type: prometheus
+    uid: ekyc-prometheus
+    access: proxy
+    url: http://prometheus:9090
+    isDefault: true
+    editable: true
+    jsonData:
+      httpMethod: POST
+      timeInterval: 15s
+      manageAlerts: true
+      prometheusType: Prometheus
+      prometheusVersion: 2.45.0
+
+  - name: Loki
+    type: loki
+    uid: ekyc-loki
+    access: proxy
+    url: http://loki:3100
+    isDefault: false
+    editable: true
+    jsonData:
+      maxLines: 1000
+      timeout: 60
+      derivedFields: []
