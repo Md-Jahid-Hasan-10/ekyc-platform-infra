@@ -1,0 +1,174 @@
+-- =====================================================================
+--  init/02-rls-policies.sql  —  task 1.3
+--
+--  THIS FILE IS A POINTER. IT CREATES NOTHING.
+--
+--  There is no executable statement in this file. Everything below is a
+--  comment. A reviewer can confirm that at a glance — if you see a
+--  statement in here that is not inside a comment, this file is wrong.
+--
+--  -------------------------------------------------------------------
+--  WHY THERE ARE NO POLICIES HERE
+--  -------------------------------------------------------------------
+--
+--  Row-level security policies do NOT live in this file. They live in
+--  the SAME Flyway migration that creates the table they protect.
+--
+--  That is a deliberate decision, and it is the reason this file exists
+--  at all — a file that creates nothing needs to explain why, or the
+--  next person to read it will add a policy to it.
+--
+--  The reason is drift.
+--
+--  A policy defined here and a table defined in a Flyway migration are
+--  two separate objects in two separate files, applied at two separate
+--  times. They can come apart in more ways than people expect:
+--
+--    * A migration creates a new table and nobody remembers to add the
+--      policy for it. The table exists, is unprotected, and returns
+--      every tenant's rows to anyone with the module's role.
+--
+--    * A migration renames a table and the policy still points at the
+--      old name, so it silently stops applying.
+--
+--    * A migration drops and recreates a table and the policy is gone
+--      with it — and because the table was recreated, nothing fails.
+--      The schema looks healthy and is not protected.
+--
+--    * The init scripts run ONCE, on first boot of an empty data
+--      directory. The migrations run on EVERY deploy. So a policy
+--      written here is applied to exactly one database, ever, and every
+--      other database — every test database, every developer's machine
+--      that was set up before the policy was added — never gets it.
+--
+--  Putting the policy in the same migration as the table makes the
+--  first three impossible. The table and its policy are applied in one
+--  transaction, or not at all. A new table without a policy cannot
+--  exist, because the migration that creates the table is the same
+--  file that has to enable RLS on it.
+--
+--  It also means the policy is reviewable in the same diff as the
+--  table it protects, and the same diff as the columns the policy
+--  refers to.
+--
+--  -------------------------------------------------------------------
+--  THE CANONICAL POLICY TEMPLATE
+--  -------------------------------------------------------------------
+--
+--  Every tenant-scoped table uses this shape. Copy it into the owning
+--  migration, replacing <table> with the fully-qualified table name:
+--
+--    ALTER TABLE <table> ENABLE ROW LEVEL SECURITY;
+--    ALTER TABLE <table> FORCE ROW LEVEL SECURITY;
+--    CREATE POLICY tenant_isolation ON <table>
+--      USING (client_id = NULLIF(current_setting('app.client_id', true), '')::uuid);
+--
+--  Line by line, and why each line is there:
+--
+--    ENABLE ROW LEVEL SECURITY
+--      Turns RLS on for the table. Until this runs, every role sees
+--      every row, regardless of any policy that exists.
+--
+--    FORCE ROW LEVEL SECURITY
+--      Makes the policy apply to the TABLE OWNER too, not only to
+--      other roles. Without it, the owning role bypasses its own
+--      policy — and the owning role is exactly the role the
+--      application connects as. FORCE is what makes the guarantee
+--      real rather than decorative.
+--
+--    USING (client_id = NULLIF(current_setting('app.client_id', true), '')::uuid)
+--      The tenant predicate. 'app.client_id' is set by the application
+--      at the start of each transaction (task 3.2's TenantContext
+--      sets it; the API's interceptor issues the SET LOCAL). A row is
+--      visible only if its client_id equals the current tenant's.
+--
+--      The NULLIF and the ::uuid cast handle the two ways the setting
+--      can be absent:
+--
+--        current_setting('app.client_id', true) returns NULL when the
+--        setting was never set. NULLIF is not what handles that — the
+--        second argument of current_setting is what makes it return
+--        NULL instead of raising an error. But a NULL would make the
+--        comparison NULL, and NULL is not TRUE, so the row is hidden.
+--        That is the desired outcome: no tenant set, no rows visible.
+--
+--        NULLIF(..., '') turns an EMPTY STRING into NULL, and the
+--        ::uuid cast turns '' into an error. An empty string is not a
+--        valid UUID, and casting it would raise, so it has to be
+--        turned into NULL first. With it, an unset tenant yields zero
+--        rows rather than a 500.
+--
+--      The policy is a USING clause only — no WITH CHECK. USING covers
+--      reads. Writes need WITH CHECK, and it is added for tables that
+--      accept writes, so a row cannot be written with someone else's
+--      client_id:
+--
+--        CREATE POLICY tenant_isolation ON <table>
+--          USING      (client_id = NULLIF(current_setting('app.client_id', true), '')::uuid)
+--          WITH CHECK (client_id = NULLIF(current_setting('app.client_id', true), '')::uuid);
+--
+--  -------------------------------------------------------------------
+--  WHERE THE POLICIES ACTUALLY ARE
+--  -------------------------------------------------------------------
+--
+--  The tables that carry a client_id, and therefore a tenant_isolation
+--  policy, are created by the following migrations:
+--
+--    ekyc-api/src/main/resources/db/migration/auth/
+--    ekyc-api/src/main/resources/db/migration/client/
+--    ekyc-api/src/main/resources/db/migration/session/
+--    ekyc-api/src/main/resources/db/migration/workflow/
+--    ekyc-api/src/main/resources/db/migration/shared/
+--      (shared.outbox and shared.consumer_dedup — task 5.4. Both carry
+--       client_id so a consumer can scope by tenant, and both get the
+--       same policy.)
+--
+--    ekyc-worker/src/main/resources/db/migration/document/
+--    ekyc-worker/src/main/resources/db/migration/ocr/
+--    ekyc-worker/src/main/resources/db/migration/face/
+--    ekyc-worker/src/main/resources/db/migration/screening/
+--    ekyc-worker/src/main/resources/db/migration/risk/
+--    ekyc-worker/src/main/resources/db/migration/notification/
+--    ekyc-worker/src/main/resources/db/migration/webhook/
+--    ekyc-worker/src/main/resources/db/migration/audit/
+--    ekyc-worker/src/main/resources/db/migration/branch/
+--
+--  Every one of those migrations contains the ALTER TABLE / FORCE /
+--  CREATE POLICY block for the table it creates. To see the policies
+--  that actually exist in a running database:
+--
+--    SELECT schemaname, tablename, policyname, qual, with_check
+--      FROM pg_policies
+--     ORDER BY schemaname, tablename;
+--
+--  To check that no table is left unprotected:
+--
+--    SELECT n.nspname, c.relname
+--      FROM pg_class c
+--      JOIN pg_namespace n ON n.oid = c.relnamespace
+--     WHERE c.relrowsecurity IS NOT TRUE
+--       AND c.relkind = 'r'
+--       AND n.nspname IN ('auth','client','session','workflow','document','ocr',
+--                         'face','screening','risk','notification','webhook',
+--                         'audit','branch','shared');
+--
+--  That query returning zero rows is the goal. The RLS proof in
+--  Stage 3 is what demonstrates the policies actually behave.
+--
+--  -------------------------------------------------------------------
+--  ONE MORE THING WORTH KNOWING
+--  -------------------------------------------------------------------
+--
+--  RLS is not the only layer. The schema GRANTs in init/01-schemas.sql
+--  are the outer layer: a role with no USAGE on a schema cannot
+--  resolve a table name in it, so the query fails outright with
+--  "permission denied for schema" before RLS is even consulted.
+--
+--  RLS is the inner layer: it filters rows WITHIN a schema a role can
+--  already reach, separating one tenant from another inside the same
+--  database.
+--
+--  Both are needed. Grants without policies let one module read
+--  another module's data. Policies without grants mean the module
+--  cannot read anything at all, including its own.
+-- =====================================================================
