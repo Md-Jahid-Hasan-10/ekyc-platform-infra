@@ -43,14 +43,21 @@ MAX_WAIT_SECONDS="${KAFKA_WAIT_SECONDS:-120}"
 
 # The full topic list. One entry per event, per MASTER.md task 1.4.
 #
-# `shared` is the outbox domain: it carries events that have been written to
-# the outbox but not yet published. `audit` carries the audit trail itself.
-# `branch` emits no events today -- the branch module is polled and
-# server-populated -- so it has no topic of its own. `auth` and `client` are
-# API-side schemas whose events are published by the API's outbox writer.
+# `audit` carries the audit trail itself. `branch` emits no events today --
+# the branch module is polled and server-populated -- so it has no topic of
+# its own. `auth` and `client` are API-side schemas whose events are
+# published by the API's outbox writer.
+#
+# There is NO `shared.*` topic, and that is deliberate. The `shared` schema
+# holds the outbox and the consumer-dedup table -- it is the mechanism, not
+# a domain. Every event published through it carries its OWN eventType, and
+# that eventType names the topic it goes to (HLD 6.2/6.3: the outbox row's
+# eventType is `<domain>.<event>`, and the publisher sends it to that topic).
+# A `shared.event` topic would have no producer writing to it and no consumer
+# reading from it, and it would add a name to the platform's public contract
+# that nothing in MASTER.md, HLD.md or the task breakdown mentions. The spec
+# for this task lists 17 topics; this script creates exactly those 17.
 ALL_TOPICS=(
-  # -- shared --
-  "shared.event"
   # -- audit --
   "audit.event"
   # -- document --
