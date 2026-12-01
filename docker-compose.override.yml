@@ -1,0 +1,132 @@
+# Local development override.
+#
+# Compose merges this on top of docker-compose.yml automatically. It is
+# version-controlled so that every developer gets the same local behaviour.
+#
+# WHAT THIS DOES: mounts the source directories of the two deployables and the
+# web app, so a local edit is picked up without rebuilding the image, and
+# passes the environment variables through to them.
+#
+# WHAT THIS DOES NOT DO: change any port. The ports live in
+# docker-compose.yml and stay there. Overriding them here means the host-side
+# address of a service differs from the one the apps are configured with,
+# which produces failures that look like application bugs.
+
+services:
+  postgres:
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-ek_admin}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-ek_admin}
+      POSTGRES_DB: ${POSTGRES_DB:-ekyc}
+
+  kafka:
+    environment:
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://localhost:${KAFKA_PORT:-9092}
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@localhost:29093
+
+  redis:
+    environment:
+      REDIS_PORT: ${REDIS_PORT:-6379}
+
+  mailpit:
+    environment:
+      MP_SMTP_AUTH_ACCEPT_ANY: 1
+      MP_SMTP_AUTH_ALLOW_INSECURE: 1
+
+  # ---------------------------------------------------------------------------
+  # The two deployables and the web app, run from source.
+  #
+  # These services are NOT in docker-compose.yml. They are local-development
+  # conveniences: the base file describes the four infrastructure services
+  # that everything else depends on, and these three are added here so that
+  # `docker compose up -d` still brings up exactly the infrastructure stack
+  # when you only want that.
+  #
+  # Run them with:  docker compose --profile dev up -d
+  # ---------------------------------------------------------------------------
+
+  api:
+    profiles: ["dev"]
+    image: eclipse-temurin:21-jre-alpine
+    working_dir: /app
+    depends_on:
+      postgres:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    volumes:
+      # The source tree is mounted so a rebuild is not needed for a code change.
+      - ../ekyc-api:/app
+      # The contracts jar is installed locally (decision D4 — there is no
+      # artifact registry). If the contracts change, run `mvn clean install`
+      # in ekyc-common-contracts and restart this container.
+      - ${HOME}/.m2:/root/.m2:ro
+    environment:
+      SPRING_PROFILES_ACTIVE: ${SPRING_PROFILES_ACTIVE:-sandbox}
+      EKYC_DB_URL: ${EKYC_DB_URL:-jdbc:postgresql://postgres:5432/ekyc}
+      EKYC_DB_USER: ${EKYC_DB_USER:-ekyc_api_app}
+      EKYC_DB_PASSWORD: ${EKYC_DB_PASSWORD:-ekyc_local_dev}
+      EKYC_KAFKA_BOOTSTRAP: ${KAFKA_BOOTSTRAP_SERVERS:-kafka:9092}
+      EKYC_REDIS_HOST: ${REDIS_HOST:-redis}
+      EKYC_REDIS_PORT: ${REDIS_PORT:-6379}
+      EKYC_API_PORT: ${EKYC_API_PORT:-8080}
+      EKYC_ENCRYPTION_MASTER_KEY: ${EKYC_ENCRYPTION_MASTER_KEY}
+      EKYC_JWT_SECRET: ${EKYC_JWT_SECRET}
+      EKYC_LOG_LEVEL: ${EKYC_LOG_LEVEL:-INFO}
+    command: ["./mvnw", "spring-boot:run"]
+    ports:
+      - "${EKYC_API_PORT:-8080}:8080"
+    networks:
+      - ekyc
+
+  worker:
+    profiles: ["dev"]
+    image: eclipse-temurin:21-jre-alpine
+    working_dir: /app
+    depends_on:
+      postgres:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    volumes:
+      - ../ekyc-worker:/app
+      - ${HOME}/.m2:/root/.m2:ro
+    environment:
+      SPRING_PROFILES_ACTIVE: ${SPRING_PROFILES_ACTIVE:-sandbox}
+      EKYC_DB_URL: ${EKYC_DB_URL:-jdbc:postgresql://postgres:5432/ekyc}
+      EKYC_DB_USER: ${EKYC_DB_USER:-ekyc_worker_app}
+      EKYC_DB_PASSWORD: ${EKYC_DB_PASSWORD:-ekyc_local_dev}
+      EKYC_KAFKA_BOOTSTRAP: ${KAFKA_BOOTSTRAP_SERVERS:-kafka:9092}
+      EKYC_KAFKA_GROUP: ${EKYC_KAFKA_GROUP:-ekyc-worker}
+      EKYC_REDIS_HOST: ${REDIS_HOST:-redis}
+      EKYC_REDIS_PORT: ${REDIS_PORT:-6379}
+      EKYC_ENCRYPTION_MASTER_KEY: ${EKYC_ENCRYPTION_MASTER_KEY}
+      EKYC_LOG_LEVEL: ${EKYC_LOG_LEVEL:-INFO}
+    # The worker is NOT a web application — it exposes no HTTP port. It is
+    # given none here on purpose.
+    command: ["./mvnw", "spring-boot:run"]
+    networks:
+      - ekyc
+
+  web:
+    profiles: ["dev"]
+    image: node:18-alpine
+    working_dir: /app
+    depends_on:
+      - api
+    volumes:
+      - ../ekyc-web:/app
+      - /app/node_modules
+    environment:
+      # The browser talks to the API through the host, not through the compose
+      # network — the browser runs on the developer's machine.
+      VITE_API_BASE_URL: http://localhost:${EKYC_API_PORT:-8080}
+    command: ["npm", "run", "dev", "--", "--host", "0.0.0.0"]
+    ports:
+      - "${WEB_DEV_PORT:-5173}:5173"
+    networks:
+      - ekyc
