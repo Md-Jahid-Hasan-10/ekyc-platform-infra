@@ -71,11 +71,13 @@ services:
       # and owns `shared` so its Flyway can run the outbox migrations
       # (decision D39). There is deliberately no single "EKYC_DB_USER" —
       # one user for the whole application would defeat the module boundary.
-      EKYC_AUTH_DB_USER: ${EKYC_AUTH_DB_USER:-ekyc_auth_app}
-      EKYC_CLIENT_DB_USER: ${EKYC_CLIENT_DB_USER:-ekyc_client_app}
-      EKYC_SESSION_DB_USER: ${EKYC_SESSION_DB_USER:-ekyc_session_app}
-      EKYC_WORKFLOW_DB_USER: ${EKYC_WORKFLOW_DB_USER:-ekyc_workflow_app}
-      EKYC_SHARED_DB_USER: ${EKYC_SHARED_DB_USER:-ekyc_shared_owner}
+      EKYC_DB_USER_AUTH: ${EKYC_DB_USER_AUTH:-ekyc_auth_app}
+      EKYC_DB_USER_CLIENT: ${EKYC_DB_USER_CLIENT:-ekyc_client_app}
+      EKYC_DB_USER_SESSION: ${EKYC_DB_USER_SESSION:-ekyc_session_app}
+      EKYC_DB_USER_WORKFLOW: ${EKYC_DB_USER_WORKFLOW:-ekyc_workflow_app}
+      EKYC_DB_USER_SHARED: ${EKYC_DB_USER_SHARED:-ekyc_shared_owner}
+      EKYC_DB_OWNER_USER: ${EKYC_DB_OWNER_USER:-ek_admin}
+      EKYC_DB_OWNER_PASSWORD: ${EKYC_DB_OWNER_PASSWORD:-ek_admin}
       EKYC_KAFKA_BOOTSTRAP: ${KAFKA_BOOTSTRAP_SERVERS:-kafka:9092}
       EKYC_REDIS_HOST: ${REDIS_HOST:-redis}
       EKYC_REDIS_PORT: ${REDIS_PORT:-6379}
@@ -116,16 +118,20 @@ services:
       # One role per schema — the worker owns nine of them. On `shared` it is
       # NOT the owner: ekyc_shared_app is a restricted writer (USAGE on the
       # schema, INSERT/SELECT on the outbox tables, no DDL, no UPDATE).
-      EKYC_DOCUMENT_DB_USER: ${EKYC_DOCUMENT_DB_USER:-ekyc_document_app}
-      EKYC_OCR_DB_USER: ${EKYC_OCR_DB_USER:-ekyc_ocr_app}
-      EKYC_FACE_DB_USER: ${EKYC_FACE_DB_USER:-ekyc_face_app}
-      EKYC_SCREENING_DB_USER: ${EKYC_SCREENING_DB_USER:-ekyc_screening_app}
-      EKYC_RISK_DB_USER: ${EKYC_RISK_DB_USER:-ekyc_risk_app}
-      EKYC_NOTIFICATION_DB_USER: ${EKYC_NOTIFICATION_DB_USER:-ekyc_notification_app}
-      EKYC_WEBHOOK_DB_USER: ${EKYC_WEBHOOK_DB_USER:-ekyc_webhook_app}
-      EKYC_AUDIT_DB_USER: ${EKYC_AUDIT_DB_USER:-ekyc_audit_app}
-      EKYC_BRANCH_DB_USER: ${EKYC_BRANCH_DB_USER:-ekyc_branch_app}
-      EKYC_SHARED_WRITER_DB_USER: ${EKYC_SHARED_WRITER_DB_USER:-ekyc_shared_app}
+      EKYC_DB_USER_DOCUMENT: ${EKYC_DB_USER_DOCUMENT:-ekyc_document_app}
+      EKYC_DB_USER_OCR: ${EKYC_DB_USER_OCR:-ekyc_ocr_app}
+      EKYC_DB_USER_FACE: ${EKYC_DB_USER_FACE:-ekyc_face_app}
+      EKYC_DB_USER_SCREENING: ${EKYC_DB_USER_SCREENING:-ekyc_screening_app}
+      EKYC_DB_USER_RISK: ${EKYC_DB_USER_RISK:-ekyc_risk_app}
+      EKYC_DB_USER_NOTIFICATION: ${EKYC_DB_USER_NOTIFICATION:-ekyc_notification_app}
+      EKYC_DB_USER_WEBHOOK: ${EKYC_DB_USER_WEBHOOK:-ekyc_webhook_app}
+      EKYC_DB_USER_AUDIT: ${EKYC_DB_USER_AUDIT:-ekyc_audit_app}
+      EKYC_DB_USER_BRANCH: ${EKYC_DB_USER_BRANCH:-ekyc_branch_app}
+      EKYC_DB_USER_SHARED: ${EKYC_DB_USER_SHARED:-ekyc_shared_app}
+      # The owner role is the administrative one, used only to create schemas
+      # and run privileged setup. It is NOT the role the application uses.
+      EKYC_DB_OWNER_USER: ${EKYC_DB_OWNER_USER:-ek_admin}
+      EKYC_DB_OWNER_PASSWORD: ${EKYC_DB_OWNER_PASSWORD:-ek_admin}
       EKYC_KAFKA_BOOTSTRAP: ${KAFKA_BOOTSTRAP_SERVERS:-kafka:9092}
       EKYC_KAFKA_GROUP: ${EKYC_KAFKA_GROUP:-ekyc-worker}
       EKYC_REDIS_HOST: ${REDIS_HOST:-redis}
