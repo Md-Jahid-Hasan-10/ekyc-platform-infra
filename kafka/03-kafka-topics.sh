@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #
-# init/03-kafka-topics.sh
+# kafka/03-kafka-topics.sh
 #
 # Creates every Kafka topic the platform uses, plus a dead-letter topic for
 # each one.
@@ -23,6 +23,14 @@
 # Run order matters (MASTER.md §7): this runs AFTER the Compose stack is up
 # and AFTER Postgres has applied init/01-schemas.sql. It does not depend on
 # the schemas, but the workers do depend on both.
+#
+# WHERE THIS SCRIPT LIVES
+#
+# It is deliberately NOT in init/. That directory is Postgres's
+# docker-entrypoint-initdb.d mount, and Postgres runs every executable in it
+# on first boot. A Kafka script there is run by Postgres, fails (the Kafka
+# CLI is not in the Postgres image) and takes the whole database down with
+# it. Kafka topics live under kafka/ and run in the kafka-init service.
 
 set -euo pipefail
 

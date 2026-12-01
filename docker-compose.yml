@@ -2,7 +2,7 @@ name: ekyc-platform
 
 # The local development stack for the eKYC platform.
 #
-# Four services: Postgres, Kafka (KRaft), Redis, Mailpit.
+# Five services: Postgres, Kafka (KRaft), Kafka topic init, Redis, Mailpit.
 #
 # The KRaft environment block below is NOT optional and must not be "simplified".
 # apache/kafka:3.9.0 does not self-configure. Without the explicit
@@ -86,6 +86,42 @@ services:
       start_period: 15s
     networks:
       - ekyc
+
+  # Creates the platform's Kafka topics (task 1.4). A one-shot service: it
+  # runs the topic script against the broker and exits.
+  #
+  # It is NOT in init/. That directory is Postgres's docker-entrypoint-initdb.d
+  # mount, and Postgres executes everything in it on first boot -- so a Kafka
+  # script sitting there is run by Postgres, fails because the Kafka CLI is
+  # not in the Postgres image, and takes the database down with it.
+  #
+  # WHY IT USES THE HOST NETWORK
+  #
+  # The broker advertises PLAINTEXT://localhost:9092 (decision D21), because
+  # that is the address a client on the host can reach. A container on the
+  # compose network that dials "kafka:9092" gets the bootstrap connection
+  # from the broker, but the broker then hands back "localhost:9092" as the
+  # address to talk to -- which in that container means ITSELF. The handshake
+  # never completes and the topic script hangs in its wait loop until the
+  # 120 second timeout, having created nothing.
+  #
+  # network_mode: host removes that mismatch: inside this container
+  # "localhost:9092" is the same endpoint the broker advertises. It is a
+  # Linux-only setting, which is fine for a local development stack.
+  kafka-init:
+    image: apache/kafka:3.9.0
+    container_name: ekyc-kafka-init
+    depends_on:
+      kafka:
+        condition: service_healthy
+    network_mode: host
+    environment:
+      KAFKA_BOOTSTRAP_SERVERS: localhost:9092
+      KAFKA_HOME: /opt/kafka
+    volumes:
+      - ./kafka:/scripts:ro
+    entrypoint: ["bash", "/scripts/03-kafka-topics.sh"]
+    restart: "no"
 
   redis:
     image: redis:7-alpine
