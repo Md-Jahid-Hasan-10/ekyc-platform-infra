@@ -47,7 +47,12 @@ services:
 
   api:
     profiles: ["dev"]
-    image: eclipse-temurin:21-jre-alpine
+    # A JDK, not a JRE. The command below is `./mvnw spring-boot:run`, which
+    # COMPILES the sources inside the container — a JRE has no compiler, so the
+    # build failed with "No compiler is provided in this environment. Perhaps
+    # you are running on a JRE rather than a JDK?". Found by running the
+    # container, not by reading it.
+    image: eclipse-temurin:21-jdk-alpine
     working_dir: /app
     depends_on:
       postgres:
@@ -65,7 +70,20 @@ services:
       - ${HOME}/.m2:/root/.m2:ro
     environment:
       SPRING_PROFILES_ACTIVE: ${SPRING_PROFILES_ACTIVE:-sandbox}
-      EKYC_DB_URL: ${EKYC_DB_URL:-jdbc:postgresql://postgres:5432/ekyc}
+      # ---------------------------------------------------------------------------
+      # THE IN-NETWORK ADDRESS, NOT THE HOST-SIDE ONE.
+      #
+      # `.env` holds the HOST-side addresses — `localhost:5432`, `localhost:9092`.
+      # Those are correct for a process on the host and wrong for a process in a
+      # container, where `localhost` is the container itself. The API booted with
+      # "Connection to localhost:5432 refused", because the host-side URL from
+      # `.env` overrode the in-network default below.
+      #
+      # So the containers read their OWN variable names (EKYC_CONTAINER_DB_URL),
+      # which `.env` does not define. To point a container at a different host,
+      # set the container variable — not the host one.
+      # ---------------------------------------------------------------------------
+      EKYC_DB_URL: ${EKYC_CONTAINER_DB_URL:-jdbc:postgresql://postgres:5432/ekyc}
       EKYC_DB_PASSWORD: ${EKYC_DB_PASSWORD:-ekyc_local_dev}
       # One role per schema. The API owns auth, client, session and workflow,
       # and owns `shared` so its Flyway can run the outbox migrations
@@ -78,8 +96,16 @@ services:
       EKYC_DB_USER_SHARED: ${EKYC_DB_USER_SHARED:-ekyc_shared_owner}
       EKYC_DB_OWNER_USER: ${EKYC_DB_OWNER_USER:-ek_admin}
       EKYC_DB_OWNER_PASSWORD: ${EKYC_DB_OWNER_PASSWORD:-ek_admin}
-      EKYC_KAFKA_BOOTSTRAP: ${KAFKA_BOOTSTRAP_SERVERS:-kafka:9092}
-      EKYC_REDIS_HOST: ${REDIS_HOST:-redis}
+      # The ADMINISTRATIVE pool — the one Hibernate's JPA uses, which has to be
+      # able to see the schema it validates against. It is a DIFFERENT credential
+      # from the application roles: `ek_admin` is the Postgres superuser and its
+      # password is `ek_admin`, while every application role uses
+      # `ekyc_local_dev`. Sharing one variable for both made the API fail to
+      # boot with `password authentication failed for user "ek_admin"`.
+      EKYC_DB_ADMIN_USER: ${EKYC_DB_ADMIN_USER:-ek_admin}
+      EKYC_DB_ADMIN_PASSWORD: ${EKYC_DB_ADMIN_PASSWORD:-ek_admin}
+      EKYC_KAFKA_BOOTSTRAP: ${EKYC_CONTAINER_KAFKA_BOOTSTRAP:-kafka:9092}
+      EKYC_REDIS_HOST: ${EKYC_CONTAINER_REDIS_HOST:-redis}
       EKYC_REDIS_PORT: ${REDIS_PORT:-6379}
       EKYC_API_PORT: ${EKYC_API_PORT:-8080}
       EKYC_ENCRYPTION_MASTER_KEY: ${EKYC_ENCRYPTION_MASTER_KEY}
@@ -99,7 +125,9 @@ services:
 
   worker:
     profiles: ["dev"]
-    image: eclipse-temurin:21-jre-alpine
+    # A JDK, not a JRE — same reason as the API above: `./mvnw
+    # spring-boot:run` compiles inside the container.
+    image: eclipse-temurin:21-jdk-alpine
     working_dir: /app
     depends_on:
       postgres:
@@ -113,7 +141,20 @@ services:
       - ${HOME}/.m2:/root/.m2:ro
     environment:
       SPRING_PROFILES_ACTIVE: ${SPRING_PROFILES_ACTIVE:-sandbox}
-      EKYC_DB_URL: ${EKYC_DB_URL:-jdbc:postgresql://postgres:5432/ekyc}
+      # ---------------------------------------------------------------------------
+      # THE IN-NETWORK ADDRESS, NOT THE HOST-SIDE ONE.
+      #
+      # `.env` holds the HOST-side addresses — `localhost:5432`, `localhost:9092`.
+      # Those are correct for a process on the host and wrong for a process in a
+      # container, where `localhost` is the container itself. The API booted with
+      # "Connection to localhost:5432 refused", because the host-side URL from
+      # `.env` overrode the in-network default below.
+      #
+      # So the containers read their OWN variable names (EKYC_CONTAINER_DB_URL),
+      # which `.env` does not define. To point a container at a different host,
+      # set the container variable — not the host one.
+      # ---------------------------------------------------------------------------
+      EKYC_DB_URL: ${EKYC_CONTAINER_DB_URL:-jdbc:postgresql://postgres:5432/ekyc}
       EKYC_DB_PASSWORD: ${EKYC_DB_PASSWORD:-ekyc_local_dev}
       # One role per schema — the worker owns nine of them. On `shared` it is
       # NOT the owner: ekyc_shared_app is a restricted writer (USAGE on the
@@ -132,9 +173,9 @@ services:
       # and run privileged setup. It is NOT the role the application uses.
       EKYC_DB_OWNER_USER: ${EKYC_DB_OWNER_USER:-ek_admin}
       EKYC_DB_OWNER_PASSWORD: ${EKYC_DB_OWNER_PASSWORD:-ek_admin}
-      EKYC_KAFKA_BOOTSTRAP: ${KAFKA_BOOTSTRAP_SERVERS:-kafka:9092}
+      EKYC_KAFKA_BOOTSTRAP: ${EKYC_CONTAINER_KAFKA_BOOTSTRAP:-kafka:9092}
       EKYC_KAFKA_GROUP: ${EKYC_KAFKA_GROUP:-ekyc-worker}
-      EKYC_REDIS_HOST: ${REDIS_HOST:-redis}
+      EKYC_REDIS_HOST: ${EKYC_CONTAINER_REDIS_HOST:-redis}
       EKYC_REDIS_PORT: ${REDIS_PORT:-6379}
       EKYC_ENCRYPTION_MASTER_KEY: ${EKYC_ENCRYPTION_MASTER_KEY}
       EKYC_LOG_LEVEL: ${EKYC_LOG_LEVEL:-INFO}
