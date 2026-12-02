@@ -41,6 +41,44 @@
 
 
 -- ---------------------------------------------------------------------
+--  0. Database-wide extensions
+--
+--  An extension is DATABASE-WIDE, not schema-scoped: the type it installs
+--  is shared by every schema that references it. That is why extensions
+--  live HERE, in the init script, and not inside a per-schema Flyway
+--  migration — a migration runs with the search_path narrowed to its own
+--  schema, and the extension would then be installed INTO that schema
+--  instead of `public`.
+--
+--  MEASURED, on postgres:16-alpine, with `SET search_path TO auth`:
+--
+--    CREATE EXTENSION IF NOT EXISTS citext;
+--    SELECT extnamespace::regnamespace FROM pg_extension WHERE extname='citext';
+--    --  citext | auth      <-- installed into the FIRST schema on the path,
+--    --                     --   NOT into public
+--
+--  and then `email public.citext` fails with SQL State 42704:
+--
+--    ERROR: type "public.citext" does not exist
+--
+--  This is the same measurement that is recorded in the auth migration's
+--  own comments, except the conclusion there was drawn the wrong way
+--  round: the extension does not install into `public` "by default" — it
+--  installs into the FIRST schema on the search_path, and `public` is
+--  only first when the search_path still contains it.
+--
+--  Here the search_path is the default ("$user", public), so the
+--  extension lands in `public`, where every schema can reach it as
+--  `public.citext`.
+--
+--  The migration's own `CREATE EXTENSION IF NOT EXISTS citext;` remains,
+--  and is harmless: it finds the extension already present and skips.
+--  It is a safety net for a database that was not built from this file.
+-- ---------------------------------------------------------------------
+CREATE EXTENSION IF NOT EXISTS citext;
+
+
+-- ---------------------------------------------------------------------
 --  1. The 14 module schemas
 --
 --  Each schema gets its OWN role. The role is created FIRST and the
