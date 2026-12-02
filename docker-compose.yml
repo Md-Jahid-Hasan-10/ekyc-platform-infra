@@ -60,10 +60,37 @@ services:
       # --- the verified KRaft block: use verbatim ---
       KAFKA_NODE_ID: 1
       KAFKA_PROCESS_ROLES: broker,controller
-      KAFKA_LISTENERS: PLAINTEXT://:9092,CONTROLLER://:29093
-      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://localhost:9092
+      # TWO broker listeners (task 4.3).
+      #
+      # A Kafka client does not stay on the address it dialled. It connects, gets the
+      # broker's metadata back, and then connects to the address the broker ADVERTISES.
+      # So one advertised address cannot serve two kinds of client — and the container
+      # stack needs both:
+      #
+      #   9092 -> advertised as `localhost` — the CLIENT ON THE HOST (the CLI, the
+      #           topic script, a laptop running the API with `./mvnw spring-boot:run`).
+      #           Decision D21.
+      #   9093 -> advertised as `kafka` — the CLIENT IN THE COMPOSE NETWORK (the API
+      #           container, the worker container).
+      #
+      # With only the `localhost` listener, a container client dialled `kafka:9092`,
+      # was told the broker was at `localhost:9092`, and then tried to reach
+      # `localhost:9092` — which inside a container is the container itself. The
+      # connection was refused, and the failure looked like an unreachable broker
+      # rather than a mis-advertised one. Found by running the API's own Kafka health
+      # check, which timed out with "The AdminClient thread has exited".
+      #
+      # The controller listener stays on 29093 and stays off both broker ports.
+      #
+      # The two broker listeners need DIFFERENT NAMES even though they share the
+      # PLAINTEXT protocol — the broker refuses to start otherwise, with "Each listener
+      # must have a different name". The name is a label; the protocol map says what
+      # each name actually speaks.
+      KAFKA_LISTENERS: PLAINTEXT://:9092,INTERNAL://:9093,CONTROLLER://:29093
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://localhost:9092,INTERNAL://kafka:9093
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT,INTERNAL:PLAINTEXT
+      KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT
       KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
-      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT
       KAFKA_CONTROLLER_QUORUM_VOTERS: 1@localhost:29093
       KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
       KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1

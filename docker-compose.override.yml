@@ -21,7 +21,28 @@ services:
 
   kafka:
     environment:
-      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://localhost:${KAFKA_PORT:-9092}
+      # ---------------------------------------------------------------------------
+      # BOTH advertised listeners, and the reason there are two.
+      #
+      # A Kafka client does not stay on the address it dialled — it is handed the
+      # broker's advertised address and connects to THAT. One advertised address
+      # cannot serve two kinds of client, and the stack has both:
+      #
+      #   localhost:9092 — the CLIENT ON THE HOST (the CLI, the topic script, a
+      #                    laptop running the API directly). Decision D21.
+      #   kafka:9093     — the CLIENT IN THE COMPOSE NETWORK (the API and worker
+      #                    containers).
+      #
+      # With only the `localhost` listener, a container client dialled kafka:9092,
+      # was told the broker was at localhost:9092, and then tried to reach
+      # localhost:9092 — which inside a container is the container itself. The
+      # connection was refused and the failure looked like an unreachable broker
+      # rather than a mis-advertised one.
+      #
+      # The listener NAMES must differ even though both speak PLAINTEXT — the broker
+      # refuses to start otherwise ("Each listener must have a different name").
+      # ---------------------------------------------------------------------------
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://localhost:${KAFKA_PORT:-9092},INTERNAL://kafka:9093
       KAFKA_CONTROLLER_QUORUM_VOTERS: 1@localhost:29093
 
   redis:
@@ -104,7 +125,7 @@ services:
       # boot with `password authentication failed for user "ek_admin"`.
       EKYC_DB_ADMIN_USER: ${EKYC_DB_ADMIN_USER:-ek_admin}
       EKYC_DB_ADMIN_PASSWORD: ${EKYC_DB_ADMIN_PASSWORD:-ek_admin}
-      EKYC_KAFKA_BOOTSTRAP: ${EKYC_CONTAINER_KAFKA_BOOTSTRAP:-kafka:9092}
+      EKYC_KAFKA_BOOTSTRAP: ${EKYC_CONTAINER_KAFKA_BOOTSTRAP:-kafka:9093}
       EKYC_REDIS_HOST: ${EKYC_CONTAINER_REDIS_HOST:-redis}
       EKYC_REDIS_PORT: ${REDIS_PORT:-6379}
       EKYC_API_PORT: ${EKYC_API_PORT:-8080}
@@ -173,7 +194,7 @@ services:
       # and run privileged setup. It is NOT the role the application uses.
       EKYC_DB_OWNER_USER: ${EKYC_DB_OWNER_USER:-ek_admin}
       EKYC_DB_OWNER_PASSWORD: ${EKYC_DB_OWNER_PASSWORD:-ek_admin}
-      EKYC_KAFKA_BOOTSTRAP: ${EKYC_CONTAINER_KAFKA_BOOTSTRAP:-kafka:9092}
+      EKYC_KAFKA_BOOTSTRAP: ${EKYC_CONTAINER_KAFKA_BOOTSTRAP:-kafka:9093}
       EKYC_KAFKA_GROUP: ${EKYC_KAFKA_GROUP:-ekyc-worker}
       EKYC_REDIS_HOST: ${EKYC_CONTAINER_REDIS_HOST:-redis}
       EKYC_REDIS_PORT: ${REDIS_PORT:-6379}
