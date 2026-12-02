@@ -13,14 +13,21 @@
 --   ekyc_risk_app  ekyc_notification_app  ekyc_webhook_app  ekyc_audit_app
 --   ekyc_branch_app  ekyc_shared_app
 --
--- The worker needs TWO MORE roles, and neither of them owns a schema:
+-- The worker needs THREE MORE roles, and none of them owns a schema:
 --
 --   ekyc_shared_publisher  SELECT, UPDATE on shared.outbox
 --   ekyc_audit_consumer    SELECT, INSERT on audit.audit_events
 --                           SELECT, INSERT on shared.consumer_dedup
+--   ekyc_audit_retention   SELECT, DELETE on audit.audit_events
 --
 -- They are separate from the schema-owner roles because they hold DIFFERENT
 -- powers, and a role's powers are the module boundary in this system.
+--
+-- Note the third one: ekyc_audit_retention is the ONLY role that may DELETE
+-- an audit row. The audit trail is append-only (decision D20), and the role
+-- that WRITES audit rows deliberately cannot delete them — a writer that
+-- could erase its own evidence would make the whole tamper-evident design
+-- decorative.
 --
 -- WHY THIS IS A SEPARATE FILE AND NOT PART OF 01-schemas.sql
 --
@@ -173,6 +180,142 @@ GRANT USAGE ON SCHEMA audit  TO ekyc_audit_consumer;
 GRANT USAGE ON SCHEMA shared TO ekyc_audit_consumer;
 
 -- ---------------------------------------------------------------------------
+-- ekyc_audit_retention — the retention job's role (worker task 5.10).
+--
+-- A THIRD role, and the only one that may DELETE an audit row.
+--
+-- WHY NOT GIVE DELETE TO THE CONSUMER
+--
+-- The consumer is the role that WRITES audit rows. A role that can both
+-- append and delete can quietly remove the evidence of what it just wrote —
+-- and the audit trail's whole value is that the record of an event cannot be
+-- erased by the process that recorded it. So the delete power lives in a
+-- separate role that cannot write.
+--
+--   ekyc_audit_app        audit only     SELECT, INSERT
+--   ekyc_audit_consumer  audit + shared  SELECT, INSERT
+--   ekyc_audit_retention audit only      SELECT, DELETE
+--
+-- The retention role can find expired rows and delete them. It cannot write a
+-- row, cannot change a row's content, and cannot change the schema. The job
+-- that deletes therefore cannot forge, and the role that writes cannot erase.
+--
+-- WHY A LOCK MATTERS HERE SPECIFICALLY
+--
+-- Retention DELETES rows, so two instances running the job at once would
+-- both try to delete the same rows. That is not corrupting — the second
+-- delete simply affects fewer rows — but it makes the "how much did we
+-- delete" log line a lie, and a compliance report built on that number would
+-- be wrong. The job takes a Redis lock (MASTER.md 5.10), so only one
+-- instance runs it at a time.
+--
+-- NO DDL and no UPDATE. Like every worker role: NOSUPERUSER NOBYPASSRLS, so
+-- the audit table's tenant policy still applies to its DELETEs.
+-- ---------------------------------------------------------------------------
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'ekyc_audit_retention') THEN
+    CREATE ROLE ekyc_audit_retention LOGIN PASSWORD 'ekyc_local_dev'
+      NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS;
+  END IF;
+END $$;
+
+GRANT USAGE ON SCHEMA audit TO ekyc_audit_retention;
+
+-- ---------------------------------------------------------------------------
+-- ekyc_audit_discovery — the tenant-discovery function's owner (task 5.10).
+--
+-- THE ONE ROLE IN THE PLATFORM WITH BYPASSRLS.
+--
+-- Every other role in the platform is NOSUPERUSER NOBYPASSRLS. This one is not,
+-- and that is a deliberate, documented exception — not an oversight. Read on.
+--
+-- THE PROBLEM
+--
+-- The retention job's work list is "the tenants that have audit rows". The obvious
+-- query is:
+--
+--   SELECT DISTINCT client_id FROM audit.audit_events;
+--
+-- and it returns ZERO ROWS — not an error, zero rows — for the retention role.
+-- The audit table carries a default-deny RLS policy over client_id, with FORCE ROW
+-- LEVEL SECURITY so it applies to the table owner too, and the retention role is
+-- NOSUPERUSER NOBYPASSRLS. A statement with no tenant context matches nothing.
+--
+-- That is the policy working. But it means the job would list no tenants, purge
+-- no rows, log a healthy-looking "0 tenants, 0 rows deleted", and leave the
+-- retention obligation quietly unmet. The failure is silent and it is a
+-- compliance failure.
+--
+-- WHY THE USUAL ESCALATIONS DO NOT WORK
+--
+--   * Superuser or BYPASSRLS on the RETENTION role would let the role that
+--     DELETES audit rows read every tenant's payloads.
+--   * A SECURITY DEFINER function owned by the schema owner does not work:
+--     FORCE RLS applies to the owner too, and `SET row_security = off` inside
+--     such a function raises an error rather than bypassing the policy.
+--   * Widening the RLS policy for the retention role works, but it is row-wide.
+--     The retention role already holds SELECT on the table, so the widened
+--     policy would let it read every tenant's payloads. The job needs a list of
+--     UUIDs, not the audit trail.
+--
+-- THE FIX
+--
+-- A SECURITY DEFINER function — audit.distinct_client_ids() — owned by THIS role,
+-- returning ONLY the distinct client_ids. The retention role is granted EXECUTE
+-- on it, and still cannot read a single audit row. The function takes no
+-- parameters, so there is no way to ask it a question about a row's contents.
+--
+-- The function and its grants live in the worker's own migration:
+--   ekyc-worker audit/V2__create_audit_retention.sql
+-- because the audit schema's DDL is the worker's. The role lives here because
+-- the ROLES are the worker's own file (task 5.10).
+--
+-- THE COST, STATED PLAINLY
+--
+-- This breaks the platform's "NOBYPASSRLS on every role" invariant, and that
+-- invariant is real. The exception is narrow in four ways that matter:
+--
+--   1. The role is NOLOGIN. It cannot be connected to AT ALL — Postgres
+--      refuses with "role is not permitted to log in". Nothing in the
+--      application, in a migration, or in a psql session can use it as a
+--      credential. It exists only to OWN a function.
+--   2. It holds SELECT on audit.audit_events — it must, because a function's
+--      body executes with its owner's privileges, and the body has to read
+--      the table to produce the tenant list. It holds NO other table
+--      privilege: no INSERT, no UPDATE, no DELETE, and nothing on the other
+--      thirteen schemas.
+--   3. The function it owns takes NO parameters and returns ONE column of
+--      uuids. There is no way to ask it a question about a row's contents.
+--   4. The worker's V2 migration FAILS if this role ever gains a privilege
+--      beyond SELECT on this one table, so the exception cannot silently
+--      widen.
+--
+-- Point 1 is what makes point 2 safe. The role can read the table, but there
+-- is no way to BE that role except through the function.
+--
+-- If a second BYPASSRLS role ever appears, this stops being a single narrow
+-- exception and the invariant needs revisiting. That is why the verification
+-- block below names this role explicitly.
+-- ---------------------------------------------------------------------------
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'ekyc_audit_discovery') THEN
+    CREATE ROLE ekyc_audit_discovery NOLOGIN
+      NOSUPERUSER NOCREATEDB NOCREATEROLE BYPASSRLS;
+  END IF;
+END $$;
+
+-- USAGE on the audit schema IS granted to it — it is REQUIRED, not a convenience.
+--
+-- A function's body executes with the privileges of its OWNER, and the body's
+-- `audit.audit_events` reference has to be resolved against the `audit` schema by
+-- that owner. Without USAGE the function fails at runtime with "permission denied
+-- for schema audit" — for EVERY caller, including the retention role, which does
+-- have USAGE itself.
+GRANT USAGE ON SCHEMA audit TO ekyc_audit_discovery;
+
+-- ---------------------------------------------------------------------------
 -- Verify. Do not report success without re-reading the database — a script
 -- that says "created 2 roles" while the database has 1 is worse than one
 -- that fails.
@@ -183,24 +326,71 @@ GRANT USAGE ON SCHEMA shared TO ekyc_audit_consumer;
 DO $$
 DECLARE
   missing text;
+  discovery_bypassrls boolean;
+  discovery_superuser boolean;
+  discovery_canlogin boolean;
 BEGIN
   SELECT string_agg(expected.rolname, ', ')
     INTO missing
-    FROM (VALUES ('ekyc_shared_publisher'), ('ekyc_audit_consumer')) AS expected(rolname)
+    FROM (VALUES ('ekyc_shared_publisher'), ('ekyc_audit_consumer'),
+                 ('ekyc_audit_retention'), ('ekyc_audit_discovery')) AS expected(rolname)
    WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = expected.rolname);
 
   IF missing IS NOT NULL THEN
     RAISE EXCEPTION 'worker roles missing after init: %', missing;
   END IF;
 
+  -- The three ordinary roles must be NOSUPERUSER NOBYPASSRLS.
+  --
+  -- ekyc_audit_discovery is deliberately EXCLUDED here: it is the platform's one
+  -- documented BYPASSRLS exception, and it is checked separately below. Including
+  -- it in this list would make the exception invisible — the check would either
+  -- fail forever, or someone would "fix" it by removing BYPASSRLS and the
+  -- retention job would silently purge nothing.
   SELECT string_agg(rolname || ' (' || rolsuper || '/' || rolbypassrls || ')', ', ')
     INTO missing
     FROM pg_roles
-   WHERE rolname IN ('ekyc_shared_publisher', 'ekyc_audit_consumer')
+   WHERE rolname IN ('ekyc_shared_publisher', 'ekyc_audit_consumer', 'ekyc_audit_retention')
      AND (rolsuper OR rolbypassrls);
 
   IF missing IS NOT NULL THEN
     RAISE EXCEPTION 'worker roles must be NOSUPERUSER NOBYPASSRLS, but: %', missing;
+  END IF;
+
+  -- The discovery role must have BYPASSRLS — that is the entire reason it exists —
+  -- and must NOT be a superuser. A superuser would be far more power than the
+  -- job needs, and would defeat the point of keeping the exception narrow.
+  SELECT rolbypassrls, rolsuper, rolcanlogin
+    INTO discovery_bypassrls, discovery_superuser, discovery_canlogin
+    FROM pg_roles
+   WHERE rolname = 'ekyc_audit_discovery';
+
+  IF NOT discovery_bypassrls THEN
+    RAISE EXCEPTION
+      'ekyc_audit_discovery MUST have BYPASSRLS — it exists solely to own the '
+      'tenant-discovery function, which has to read past the default-deny RLS policy';
+  END IF;
+
+  IF discovery_superuser THEN
+    RAISE EXCEPTION
+      'ekyc_audit_discovery must NOT be a superuser — BYPASSRLS is the whole of the '
+      'power it needs, and a superuser would defeat the point of a narrow exception';
+  END IF;
+
+  -- The NOLOGIN part is what makes the whole exception safe.
+  --
+  -- The role holds SELECT on audit.audit_events, because its function's body
+  -- executes with the owner's privileges. That is only acceptable because there
+  -- is no way to BE this role: it exists to own a function, and nothing else can
+  -- log in as it. A LOGIN-capable BYPASSRLS role could read every tenant's audit
+  -- rows directly, and the function's narrowness would be a promise rather than a
+  -- fact.
+  IF discovery_canlogin THEN
+    RAISE EXCEPTION
+      'ekyc_audit_discovery must be NOLOGIN — it exists only to own the '
+      'tenant-discovery function. A LOGIN-capable BYPASSRLS role could read every '
+      'tenant''s audit rows directly, and the function''s narrowness would be a '
+      'promise rather than a fact';
   END IF;
 END $$;
 
@@ -209,5 +399,6 @@ SELECT rolname,
        rolbypassrls AS bypassrls,
        rolcanlogin AS can_login
   FROM pg_roles
- WHERE rolname IN ('ekyc_shared_publisher', 'ekyc_audit_consumer')
+ WHERE rolname IN ('ekyc_shared_publisher', 'ekyc_audit_consumer',
+                   'ekyc_audit_retention', 'ekyc_audit_discovery')
  ORDER BY rolname;
