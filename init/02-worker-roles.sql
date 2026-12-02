@@ -13,12 +13,13 @@
 --   ekyc_risk_app  ekyc_notification_app  ekyc_webhook_app  ekyc_audit_app
 --   ekyc_branch_app  ekyc_shared_app
 --
--- The worker needs THREE MORE roles, and none of them owns a schema:
+-- The worker needs FOUR MORE roles, and none of them owns a schema:
 --
 --   ekyc_shared_publisher  SELECT, UPDATE on shared.outbox
 --   ekyc_audit_consumer    SELECT, INSERT on audit.audit_events
 --                           SELECT, INSERT on shared.consumer_dedup
 --   ekyc_audit_retention   SELECT, DELETE on audit.audit_events
+--   ekyc_document_service  SELECT, INSERT, UPDATE on document.documents
 --
 -- They are separate from the schema-owner roles because they hold DIFFERENT
 -- powers, and a role's powers are the module boundary in this system.
@@ -29,12 +30,21 @@
 -- could erase its own evidence would make the whole tamper-evident design
 -- decorative.
 --
+-- Note the fourth one: ekyc_document_service is the ONLY role that may UPDATE
+-- a document's status. The document role (ekyc_document_app) can read and
+-- upload, but changing a document's status is a different power — a document
+-- can be marked QUALITY_REJECTED by the quality gate (task 8.13) or
+-- QUARANTINED by a review, and a role that uploads documents should not also
+-- be the role that decides a document's fate. Neither role gets DELETE:
+-- removing a document's ciphertext is a compliance action, and it belongs to
+-- a named retention role when that requirement lands.
+--
 -- WHY THIS IS A SEPARATE FILE AND NOT PART OF 01-schemas.sql
 --
 -- Because 01-schemas.sql is task 1.2, which is Jahid's. This file touches
 -- nothing of his: it does not create, alter or grant anything on any of the 14
--- schemas, and it does not define any of the 14 owner roles. It creates two
--- roles of the worker's own and grants them USAGE on the schemas they need.
+-- schemas, and it does not define any of the 14 owner roles. It creates the
+-- worker's own extra roles and grants them USAGE on the schemas they need.
 -- If task 1.2 grows, this file does not have to change.
 --
 -- FILE ORDER MATTERS. Postgres runs /docker-entrypoint-initdb.d in lexical
@@ -223,6 +233,49 @@ END $$;
 GRANT USAGE ON SCHEMA audit TO ekyc_audit_retention;
 
 -- ---------------------------------------------------------------------------
+-- ekyc_document_service — the document module's writer (worker task 8.7).
+--
+-- WHY A SECOND DOCUMENT ROLE
+--
+-- The document schema already has an owner role, ekyc_document_app, with SELECT
+-- and INSERT on document.documents. That role can READ a document and UPLOAD a
+-- document. It cannot CHANGE one.
+--
+-- But a document's lifecycle is not just "present". A row can be stored and then
+-- rejected by the server-side quality gate (task 8.13), quarantined by a review,
+-- or marked for deletion. Each of those is an UPDATE, and each of them is a
+-- DIFFERENT power from "read it" and "upload it".
+--
+-- So the update power lives here, in its own role, with its own pool. The
+-- component that stamps a status asks for this role's DataSource; the component
+-- that serves a download asks for the reader's. A role that could both upload
+-- and then mark its own upload rejected is a role that can hide a document it
+-- should not have accepted — and a document nobody can find is a document a
+-- bank cannot verify and a customer cannot dispute.
+--
+-- NO DELETE. Deleting a document's ciphertext is a compliance action — the
+-- retention obligation (MASTER.md's 1825-day floor) governs it — and it belongs
+-- to a named retention role with its own auditable grant when that requirement
+-- lands. A general service capability that can delete a customer's ID document
+-- is the wrong shape for an obligation that has to be provable.
+--
+-- NO DDL. The role does not own the schema and cannot change it.
+--
+-- The table-level grant is in the worker's document/V1__create_documents.sql —
+-- a GRANT on a table that does not exist yet fails, and the table is created by
+-- the migration, later, when the worker starts.
+-- ---------------------------------------------------------------------------
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'ekyc_document_service') THEN
+    CREATE ROLE ekyc_document_service LOGIN PASSWORD 'ekyc_local_dev'
+      NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS;
+  END IF;
+END $$;
+
+GRANT USAGE ON SCHEMA document TO ekyc_document_service;
+
+-- ---------------------------------------------------------------------------
 -- ekyc_audit_discovery — the tenant-discovery function's owner (task 5.10).
 --
 -- THE ONE ROLE IN THE PLATFORM WITH BYPASSRLS.
@@ -340,7 +393,7 @@ BEGIN
     RAISE EXCEPTION 'worker roles missing after init: %', missing;
   END IF;
 
-  -- The three ordinary roles must be NOSUPERUSER NOBYPASSRLS.
+  -- The four ordinary roles must be NOSUPERUSER NOBYPASSRLS.
   --
   -- ekyc_audit_discovery is deliberately EXCLUDED here: it is the platform's one
   -- documented BYPASSRLS exception, and it is checked separately below. Including
@@ -350,7 +403,8 @@ BEGIN
   SELECT string_agg(rolname || ' (' || rolsuper || '/' || rolbypassrls || ')', ', ')
     INTO missing
     FROM pg_roles
-   WHERE rolname IN ('ekyc_shared_publisher', 'ekyc_audit_consumer', 'ekyc_audit_retention')
+   WHERE rolname IN ('ekyc_shared_publisher', 'ekyc_audit_consumer', 'ekyc_audit_retention',
+                     'ekyc_document_service')
      AND (rolsuper OR rolbypassrls);
 
   IF missing IS NOT NULL THEN
@@ -400,5 +454,6 @@ SELECT rolname,
        rolcanlogin AS can_login
   FROM pg_roles
  WHERE rolname IN ('ekyc_shared_publisher', 'ekyc_audit_consumer',
-                   'ekyc_audit_retention', 'ekyc_audit_discovery')
+                   'ekyc_audit_retention', 'ekyc_audit_discovery',
+                   'ekyc_document_service')
  ORDER BY rolname;
