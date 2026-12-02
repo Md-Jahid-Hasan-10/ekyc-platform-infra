@@ -1,0 +1,459 @@
+-- ---------------------------------------------------------------------------
+-- init/02-worker-roles.sql
+--
+-- THE WORKER'S OWN ROLES — the two that are NOT schema owners.
+--
+-- WHY THIS FILE EXISTS
+--
+-- init/01-schemas.sql (task 1.2) creates the 14 schema-owner roles, one per
+-- schema, each with USAGE on only its own schema:
+--
+--   ekyc_auth_app  ekyc_client_app  ekyc_session_app  ekyc_workflow_app
+--   ekyc_document_app  ekyc_ocr_app  ekyc_face_app  ekyc_screening_app
+--   ekyc_risk_app  ekyc_notification_app  ekyc_webhook_app  ekyc_audit_app
+--   ekyc_branch_app  ekyc_shared_app
+--
+-- The worker needs FOUR MORE roles, and none of them owns a schema:
+--
+--   ekyc_shared_publisher  SELECT, UPDATE on shared.outbox
+--   ekyc_audit_consumer    SELECT, INSERT on audit.audit_events
+--                           SELECT, INSERT on shared.consumer_dedup
+--   ekyc_audit_retention   SELECT, DELETE on audit.audit_events
+--   ekyc_document_service  SELECT, INSERT, UPDATE on document.documents
+--
+-- They are separate from the schema-owner roles because they hold DIFFERENT
+-- powers, and a role's powers are the module boundary in this system.
+--
+-- Note the third one: ekyc_audit_retention is the ONLY role that may DELETE
+-- an audit row. The audit trail is append-only (decision D20), and the role
+-- that WRITES audit rows deliberately cannot delete them — a writer that
+-- could erase its own evidence would make the whole tamper-evident design
+-- decorative.
+--
+-- Note the fourth one: ekyc_document_service is the ONLY role that may UPDATE
+-- a document's status. The document role (ekyc_document_app) can read and
+-- upload, but changing a document's status is a different power — a document
+-- can be marked QUALITY_REJECTED by the quality gate (task 8.13) or
+-- QUARANTINED by a review, and a role that uploads documents should not also
+-- be the role that decides a document's fate. Neither role gets DELETE:
+-- removing a document's ciphertext is a compliance action, and it belongs to
+-- a named retention role when that requirement lands.
+--
+-- WHY THIS IS A SEPARATE FILE AND NOT PART OF 01-schemas.sql
+--
+-- Because 01-schemas.sql is task 1.2, which is Jahid's. This file touches
+-- nothing of his: it does not create, alter or grant anything on any of the 14
+-- schemas, and it does not define any of the 14 owner roles. It creates the
+-- worker's own extra roles and grants them USAGE on the schemas they need.
+-- If task 1.2 grows, this file does not have to change.
+--
+-- FILE ORDER MATTERS. Postgres runs /docker-entrypoint-initdb.d in lexical
+-- filename order on first boot of an empty data directory. So:
+--
+--   01-schemas.sql        creates the schemas (Jahid's task 1.2)
+--   02-worker-roles.sql   THIS file — grants USAGE on those schemas
+--
+-- This file therefore REQUIRES 01-schemas.sql to have run first. If the
+-- schemas do not exist, the GRANT fails and Postgres refuses to initialise.
+-- That is the correct failure: a loud one at boot, not a silent one later.
+--
+-- WHY NO TABLE GRANTS HERE
+--
+-- A GRANT on a table that does not exist yet FAILS. At the time this file
+-- runs, no Flyway migration has run — the API's migrations (which create
+-- shared.outbox and shared.consumer_dedup) and the worker's own migrations
+-- (which create audit.audit_events) all run LATER, when the deployables
+-- start. So the table-level grants live in the migrations, next to the table
+-- they grant on, which is also where the policy lives.
+--
+-- That split is not a workaround, it is the reason the grants cannot drift
+-- from the tables:
+--
+--   shared.outbox           UPDATE  -> ekyc-api   shared/V1__create_outbox.sql
+--   shared.consumer_dedup   INSERT  -> ekyc-api   shared/V3__create_consumer_dedup.sql
+--   audit.audit_events      INSERT  -> ekyc-worker audit/V1__create_audit_events.sql
+--
+-- The `shared` schema's DDL is Jahid's (decision D8, hand-off H4a). The
+-- `audit` schema's DDL is the worker's (task 5.7). Each table is granted in
+-- the migration that creates it, by whoever owns that schema.
+--
+-- THE ROLE NAMES ARE NOT OPTIONAL. The worker reads them from
+-- application.yml (EKYC_DB_USER_SHARED_PUBLISHER, EKYC_DB_USER_AUDIT_CONSUMER).
+-- If a name here and a name there disagree, the worker's pool cannot
+-- authenticate, and the worker fails at startup with a password error — which
+-- is at least loud.
+--
+-- EVERY ROLE IS NOSUPERUSER NOBYPASSRLS. A role that could bypass RLS would
+-- defeat the entire tenant-isolation design, and the whole point of the
+-- per-schema roles is that a grant says "you may touch this table" while the
+-- policy says "you may touch only YOUR tenant's rows in it". Both are needed.
+-- ---------------------------------------------------------------------------
+
+-- ---------------------------------------------------------------------------
+-- ekyc_shared_publisher — the outbox's publisher side (worker task 5.3).
+--
+-- The shared schema has two writers with DIFFERENT powers:
+--
+--   ekyc_shared_app       INSERT, SELECT  -- the OutboxWriter (task 5.2)
+--   ekyc_shared_publisher SELECT, UPDATE  -- the poller and publisher (5.3)
+--
+-- The publisher needs UPDATE because it stamps published_at, sets
+-- locked_until, counts attempts and records last_error.
+--
+-- The writer must NOT have that power. A role that could UPDATE or DELETE
+-- outbox rows could rewrite or erase the record of an event that was pending
+-- — and a deleted outbox row is a deleted event, with no trace that it was
+-- ever queued. The event would simply never be published, and nothing would
+-- report it.
+--
+-- NO DELETE and NO DDL for either role. The publisher does not own the
+-- schema, and it never deletes a row.
+--
+-- NOTE — a decision to reconcile with the API's owner.
+--
+-- The API's shared/V1__create_outbox.sql currently grants the UPDATE
+-- privilege to ekyc_shared_owner, on the reasoning that "the publisher is
+-- ekyc_shared_owner, not a third role". That premise does not hold:
+-- MASTER.md task 5.3 puts the OutboxPoller and the OutboxPublisher in
+-- ekyc-worker, and the API has no publisher at all. The worker is the
+-- only deployable that publishes the outbox.
+--
+-- So the table-level grant that completes this role's powers,
+--
+--     GRANT SELECT, UPDATE ON shared.outbox TO ekyc_shared_publisher;
+--
+-- belongs in the API's shared/V1__create_outbox.sql — `shared`'s DDL is
+-- the API's (decision D8, hand-off H4a). It is NOT here, because a GRANT
+-- on a table that does not exist yet fails, and the table is created by
+-- the API's migration, later, when the API starts.
+--
+-- Until that grant lands the worker's publisher pool gets
+-- "permission denied for table outbox" and NO event is ever published.
+-- That is a known, open hand-off — tracked as H4a — not a silent gap.
+-- ---------------------------------------------------------------------------
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'ekyc_shared_publisher') THEN
+    CREATE ROLE ekyc_shared_publisher LOGIN PASSWORD 'ekyc_local_dev'
+      NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS;
+  END IF;
+END $$;
+
+GRANT USAGE ON SCHEMA shared TO ekyc_shared_publisher;
+
+-- ---------------------------------------------------------------------------
+-- ekyc_audit_consumer — the audit consumer's role (worker task 5.8).
+--
+-- It is a SEPARATE role from ekyc_audit_app, and the reason is a pairing
+-- requirement, not a preference.
+--
+-- The audit consumer writes to TWO schemas: `audit` (the audit rows) and
+-- `shared` (the dedup table). Those two writes must COMMIT TOGETHER. If the
+-- dedup row committed first and the audit write then failed, the event would
+-- be marked as processed while its audit row did not exist. The retry would
+-- arrive, the dedup service would report "already seen", and the audit row
+-- would never be written. The event would be lost, and nothing would report
+-- it.
+--
+-- One Postgres connection CAN span both schemas: a transaction is
+-- per-connection, and schemas are separated by grants rather than by
+-- connections. But one Spring transaction CANNOT span two DataSources —
+-- each DataSourceTransactionManager commits and rolls back its own
+-- connection independently. So the two writes must share ONE pool, and that
+-- pool authenticates as ONE role holding rights on both schemas.
+--
+-- The rights are narrow:
+--
+--   ekyc_audit_app        audit only            SELECT, INSERT on audit_events
+--   ekyc_shared_app      shared only           INSERT, SELECT on outbox + dedup
+--   ekyc_audit_consumer  BOTH audit and shared SELECT, INSERT on both tables
+--
+-- NO UPDATE, NO DELETE, no DDL. The role owns neither schema. The audit
+-- table stays append-only, so nobody who can reach it through this pool can
+-- rewrite history — which is the entire point of the tamper-evidence design
+-- (decision D20).
+--
+-- This role spans two schemas, and that IS an exception to the "one schema,
+-- one role" invariant. It is deliberate and it is narrow: the two schemas it
+-- spans are the two whose writes must be atomic with each other, and the
+-- powers it holds on them are the minimum that pairing requires.
+-- ---------------------------------------------------------------------------
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'ekyc_audit_consumer') THEN
+    CREATE ROLE ekyc_audit_consumer LOGIN PASSWORD 'ekyc_local_dev'
+      NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS;
+  END IF;
+END $$;
+
+GRANT USAGE ON SCHEMA audit  TO ekyc_audit_consumer;
+GRANT USAGE ON SCHEMA shared TO ekyc_audit_consumer;
+
+-- ---------------------------------------------------------------------------
+-- ekyc_audit_retention — the retention job's role (worker task 5.10).
+--
+-- A THIRD role, and the only one that may DELETE an audit row.
+--
+-- WHY NOT GIVE DELETE TO THE CONSUMER
+--
+-- The consumer is the role that WRITES audit rows. A role that can both
+-- append and delete can quietly remove the evidence of what it just wrote —
+-- and the audit trail's whole value is that the record of an event cannot be
+-- erased by the process that recorded it. So the delete power lives in a
+-- separate role that cannot write.
+--
+--   ekyc_audit_app        audit only     SELECT, INSERT
+--   ekyc_audit_consumer  audit + shared  SELECT, INSERT
+--   ekyc_audit_retention audit only      SELECT, DELETE
+--
+-- The retention role can find expired rows and delete them. It cannot write a
+-- row, cannot change a row's content, and cannot change the schema. The job
+-- that deletes therefore cannot forge, and the role that writes cannot erase.
+--
+-- WHY A LOCK MATTERS HERE SPECIFICALLY
+--
+-- Retention DELETES rows, so two instances running the job at once would
+-- both try to delete the same rows. That is not corrupting — the second
+-- delete simply affects fewer rows — but it makes the "how much did we
+-- delete" log line a lie, and a compliance report built on that number would
+-- be wrong. The job takes a Redis lock (MASTER.md 5.10), so only one
+-- instance runs it at a time.
+--
+-- NO DDL and no UPDATE. Like every worker role: NOSUPERUSER NOBYPASSRLS, so
+-- the audit table's tenant policy still applies to its DELETEs.
+-- ---------------------------------------------------------------------------
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'ekyc_audit_retention') THEN
+    CREATE ROLE ekyc_audit_retention LOGIN PASSWORD 'ekyc_local_dev'
+      NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS;
+  END IF;
+END $$;
+
+GRANT USAGE ON SCHEMA audit TO ekyc_audit_retention;
+
+-- ---------------------------------------------------------------------------
+-- ekyc_document_service — the document module's writer (worker task 8.7).
+--
+-- WHY A SECOND DOCUMENT ROLE
+--
+-- The document schema already has an owner role, ekyc_document_app, with SELECT
+-- and INSERT on document.documents. That role can READ a document and UPLOAD a
+-- document. It cannot CHANGE one.
+--
+-- But a document's lifecycle is not just "present". A row can be stored and then
+-- rejected by the server-side quality gate (task 8.13), quarantined by a review,
+-- or marked for deletion. Each of those is an UPDATE, and each of them is a
+-- DIFFERENT power from "read it" and "upload it".
+--
+-- So the update power lives here, in its own role, with its own pool. The
+-- component that stamps a status asks for this role's DataSource; the component
+-- that serves a download asks for the reader's. A role that could both upload
+-- and then mark its own upload rejected is a role that can hide a document it
+-- should not have accepted — and a document nobody can find is a document a
+-- bank cannot verify and a customer cannot dispute.
+--
+-- NO DELETE. Deleting a document's ciphertext is a compliance action — the
+-- retention obligation (MASTER.md's 1825-day floor) governs it — and it belongs
+-- to a named retention role with its own auditable grant when that requirement
+-- lands. A general service capability that can delete a customer's ID document
+-- is the wrong shape for an obligation that has to be provable.
+--
+-- NO DDL. The role does not own the schema and cannot change it.
+--
+-- The table-level grant is in the worker's document/V1__create_documents.sql —
+-- a GRANT on a table that does not exist yet fails, and the table is created by
+-- the migration, later, when the worker starts.
+-- ---------------------------------------------------------------------------
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'ekyc_document_service') THEN
+    CREATE ROLE ekyc_document_service LOGIN PASSWORD 'ekyc_local_dev'
+      NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS;
+  END IF;
+END $$;
+
+GRANT USAGE ON SCHEMA document TO ekyc_document_service;
+
+-- ---------------------------------------------------------------------------
+-- ekyc_audit_discovery — the tenant-discovery function's owner (task 5.10).
+--
+-- THE ONE ROLE IN THE PLATFORM WITH BYPASSRLS.
+--
+-- Every other role in the platform is NOSUPERUSER NOBYPASSRLS. This one is not,
+-- and that is a deliberate, documented exception — not an oversight. Read on.
+--
+-- THE PROBLEM
+--
+-- The retention job's work list is "the tenants that have audit rows". The obvious
+-- query is:
+--
+--   SELECT DISTINCT client_id FROM audit.audit_events;
+--
+-- and it returns ZERO ROWS — not an error, zero rows — for the retention role.
+-- The audit table carries a default-deny RLS policy over client_id, with FORCE ROW
+-- LEVEL SECURITY so it applies to the table owner too, and the retention role is
+-- NOSUPERUSER NOBYPASSRLS. A statement with no tenant context matches nothing.
+--
+-- That is the policy working. But it means the job would list no tenants, purge
+-- no rows, log a healthy-looking "0 tenants, 0 rows deleted", and leave the
+-- retention obligation quietly unmet. The failure is silent and it is a
+-- compliance failure.
+--
+-- WHY THE USUAL ESCALATIONS DO NOT WORK
+--
+--   * Superuser or BYPASSRLS on the RETENTION role would let the role that
+--     DELETES audit rows read every tenant's payloads.
+--   * A SECURITY DEFINER function owned by the schema owner does not work:
+--     FORCE RLS applies to the owner too, and `SET row_security = off` inside
+--     such a function raises an error rather than bypassing the policy.
+--   * Widening the RLS policy for the retention role works, but it is row-wide.
+--     The retention role already holds SELECT on the table, so the widened
+--     policy would let it read every tenant's payloads. The job needs a list of
+--     UUIDs, not the audit trail.
+--
+-- THE FIX
+--
+-- A SECURITY DEFINER function — audit.distinct_client_ids() — owned by THIS role,
+-- returning ONLY the distinct client_ids. The retention role is granted EXECUTE
+-- on it, and still cannot read a single audit row. The function takes no
+-- parameters, so there is no way to ask it a question about a row's contents.
+--
+-- The function and its grants live in the worker's own migration:
+--   ekyc-worker audit/V2__create_audit_retention.sql
+-- because the audit schema's DDL is the worker's. The role lives here because
+-- the ROLES are the worker's own file (task 5.10).
+--
+-- THE COST, STATED PLAINLY
+--
+-- This breaks the platform's "NOBYPASSRLS on every role" invariant, and that
+-- invariant is real. The exception is narrow in four ways that matter:
+--
+--   1. The role is NOLOGIN. It cannot be connected to AT ALL — Postgres
+--      refuses with "role is not permitted to log in". Nothing in the
+--      application, in a migration, or in a psql session can use it as a
+--      credential. It exists only to OWN a function.
+--   2. It holds SELECT on audit.audit_events — it must, because a function's
+--      body executes with its owner's privileges, and the body has to read
+--      the table to produce the tenant list. It holds NO other table
+--      privilege: no INSERT, no UPDATE, no DELETE, and nothing on the other
+--      thirteen schemas.
+--   3. The function it owns takes NO parameters and returns ONE column of
+--      uuids. There is no way to ask it a question about a row's contents.
+--   4. The worker's V2 migration FAILS if this role ever gains a privilege
+--      beyond SELECT on this one table, so the exception cannot silently
+--      widen.
+--
+-- Point 1 is what makes point 2 safe. The role can read the table, but there
+-- is no way to BE that role except through the function.
+--
+-- If a second BYPASSRLS role ever appears, this stops being a single narrow
+-- exception and the invariant needs revisiting. That is why the verification
+-- block below names this role explicitly.
+-- ---------------------------------------------------------------------------
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'ekyc_audit_discovery') THEN
+    CREATE ROLE ekyc_audit_discovery NOLOGIN
+      NOSUPERUSER NOCREATEDB NOCREATEROLE BYPASSRLS;
+  END IF;
+END $$;
+
+-- USAGE on the audit schema IS granted to it — it is REQUIRED, not a convenience.
+--
+-- A function's body executes with the privileges of its OWNER, and the body's
+-- `audit.audit_events` reference has to be resolved against the `audit` schema by
+-- that owner. Without USAGE the function fails at runtime with "permission denied
+-- for schema audit" — for EVERY caller, including the retention role, which does
+-- have USAGE itself.
+GRANT USAGE ON SCHEMA audit TO ekyc_audit_discovery;
+
+-- ---------------------------------------------------------------------------
+-- Verify. Do not report success without re-reading the database — a script
+-- that says "created 2 roles" while the database has 1 is worse than one
+-- that fails.
+--
+-- Every role must be NOSUPERUSER and NOBYPASSRLS. A role that could bypass
+-- RLS would defeat the tenant isolation this whole design rests on.
+-- ---------------------------------------------------------------------------
+DO $$
+DECLARE
+  missing text;
+  discovery_bypassrls boolean;
+  discovery_superuser boolean;
+  discovery_canlogin boolean;
+BEGIN
+  SELECT string_agg(expected.rolname, ', ')
+    INTO missing
+    FROM (VALUES ('ekyc_shared_publisher'), ('ekyc_audit_consumer'),
+                 ('ekyc_audit_retention'), ('ekyc_audit_discovery')) AS expected(rolname)
+   WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = expected.rolname);
+
+  IF missing IS NOT NULL THEN
+    RAISE EXCEPTION 'worker roles missing after init: %', missing;
+  END IF;
+
+  -- The four ordinary roles must be NOSUPERUSER NOBYPASSRLS.
+  --
+  -- ekyc_audit_discovery is deliberately EXCLUDED here: it is the platform's one
+  -- documented BYPASSRLS exception, and it is checked separately below. Including
+  -- it in this list would make the exception invisible — the check would either
+  -- fail forever, or someone would "fix" it by removing BYPASSRLS and the
+  -- retention job would silently purge nothing.
+  SELECT string_agg(rolname || ' (' || rolsuper || '/' || rolbypassrls || ')', ', ')
+    INTO missing
+    FROM pg_roles
+   WHERE rolname IN ('ekyc_shared_publisher', 'ekyc_audit_consumer', 'ekyc_audit_retention',
+                     'ekyc_document_service')
+     AND (rolsuper OR rolbypassrls);
+
+  IF missing IS NOT NULL THEN
+    RAISE EXCEPTION 'worker roles must be NOSUPERUSER NOBYPASSRLS, but: %', missing;
+  END IF;
+
+  -- The discovery role must have BYPASSRLS — that is the entire reason it exists —
+  -- and must NOT be a superuser. A superuser would be far more power than the
+  -- job needs, and would defeat the point of keeping the exception narrow.
+  SELECT rolbypassrls, rolsuper, rolcanlogin
+    INTO discovery_bypassrls, discovery_superuser, discovery_canlogin
+    FROM pg_roles
+   WHERE rolname = 'ekyc_audit_discovery';
+
+  IF NOT discovery_bypassrls THEN
+    RAISE EXCEPTION
+      'ekyc_audit_discovery MUST have BYPASSRLS — it exists solely to own the '
+      'tenant-discovery function, which has to read past the default-deny RLS policy';
+  END IF;
+
+  IF discovery_superuser THEN
+    RAISE EXCEPTION
+      'ekyc_audit_discovery must NOT be a superuser — BYPASSRLS is the whole of the '
+      'power it needs, and a superuser would defeat the point of a narrow exception';
+  END IF;
+
+  -- The NOLOGIN part is what makes the whole exception safe.
+  --
+  -- The role holds SELECT on audit.audit_events, because its function's body
+  -- executes with the owner's privileges. That is only acceptable because there
+  -- is no way to BE this role: it exists to own a function, and nothing else can
+  -- log in as it. A LOGIN-capable BYPASSRLS role could read every tenant's audit
+  -- rows directly, and the function's narrowness would be a promise rather than a
+  -- fact.
+  IF discovery_canlogin THEN
+    RAISE EXCEPTION
+      'ekyc_audit_discovery must be NOLOGIN — it exists only to own the '
+      'tenant-discovery function. A LOGIN-capable BYPASSRLS role could read every '
+      'tenant''s audit rows directly, and the function''s narrowness would be a '
+      'promise rather than a fact';
+  END IF;
+END $$;
+
+SELECT rolname,
+       rolsuper AS superuser,
+       rolbypassrls AS bypassrls,
+       rolcanlogin AS can_login
+  FROM pg_roles
+ WHERE rolname IN ('ekyc_shared_publisher', 'ekyc_audit_consumer',
+                   'ekyc_audit_retention', 'ekyc_audit_discovery',
+                   'ekyc_document_service')
+ ORDER BY rolname;
