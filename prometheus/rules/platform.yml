@@ -1,0 +1,410 @@
+# Prometheus recording and alerting rules for the eKYC platform.
+#
+# WHY THIS FILE EXISTS SEPARATELY
+#
+# prometheus.yml says WHAT to scrape. This file says WHAT TO DO WITH THE SCRAPED
+# NUMBERS: which derived series are worth pre-computing, and which conditions
+# should page someone.
+#
+# MASTER.md task 9.13 asks for both, and is blunt about the second half:
+# "The dashboards are useless without the alerts. Ship both."
+#
+# ON WHY THE RECORDING RULES COME FIRST
+#
+# A recording rule computes a series ONCE per interval and stores it. A dashboard
+# panel that then reads that series is a lookup, not a query. The difference matters
+# when the dashboard has six panels over the same window and the underlying
+# expression is a rate() over a histogram — Prometheus re-evaluates that
+# separately for every panel, and on a busy day the dashboard itself becomes
+# slow enough that nobody trusts it.
+#
+# Every rule below is named for the QUESTION it answers, not for the metric it
+# reads. `ekyc:http_request_rate:rate5m` says "requests per second"; it does not
+# say which HTTP status, which endpoint or which tenant. The label set carries
+# that, and the dashboard panel carries the question.
+#
+# ON THE LABELS
+#
+# The recording rules deliberately keep the dimensions that a dashboard groups
+# by (uri, status, tenant, topic) and drop the ones that explode cardinality
+# (the full request path with its ids, the exception message). A rule that keeps
+# `uri` and not `exception` is the difference between a dashboard that loads and
+# one that times out.
+
+groups:
+  # -------------------------------------------------------------------------
+  # Recording rules.
+  # -------------------------------------------------------------------------
+  - name: ekyc.recording
+    interval: 30s
+    rules:
+      # -- HTTP -------------------------------------------------------------
+      # The API's request rate, by endpoint and status. `uri` is the Spring
+      # route template (e.g. "/verify/v1/steps/{stepType}"), not the concrete
+      # path, so the series count stays bounded.
+      - record: ekyc:http_request_rate:rate5m
+        expr: |
+          sum by (uri, status) (
+            rate(http_server_requests_seconds_count{job="ekyc-api"}[5m])
+          )
+
+      # The error rate, as a FRACTION of all requests — a ratio, not a count.
+      # A count of errors is meaningless without knowing the traffic; 5 errors
+      # a minute is an outage at 10 requests a minute and invisible at 10,000.
+      - record: ekyc:http_error_ratio:rate5m
+        expr: |
+          sum by (uri) (
+            rate(http_server_requests_seconds_count{job="ekyc-api", status=~"5.."}[5m])
+          )
+          /
+          clamp_min(
+            sum by (uri) (
+              rate(http_server_requests_seconds_count{job="ekyc-api"}[5m])
+            ),
+            0.001
+          )
+
+      # Latency percentiles, per endpoint. The histogram buckets are published
+      # by Spring Boot as `http_server_requests_seconds_bucket`, and the
+      # quantiles are computed from them with histogram_quantile.
+      #
+      # The `le` label must survive the aggregation — histogram_quantile needs
+      # it to know which bucket a sample fell into — so `sum by (uri, le)` keeps
+      # it and the rate is taken over the bucket counters before the quantile.
+      - record: ekyc:http_latency_p50:rate5m
+        expr: |
+          histogram_quantile(0.50,
+            sum by (uri, le) (
+              rate(http_server_requests_seconds_bucket{job="ekyc-api"}[5m])
+            )
+          )
+
+      - record: ekyc:http_latency_p95:rate5m
+        expr: |
+          histogram_quantile(0.95,
+            sum by (uri, le) (
+              rate(http_server_requests_seconds_bucket{job="ekyc-api"}[5m])
+            )
+          )
+
+      - record: ekyc:http_latency_p99:rate5m
+        expr: |
+          histogram_quantile(0.99,
+            sum by (uri, le) (
+              rate(http_server_requests_seconds_bucket{job="ekyc-api"}[5m])
+            )
+          )
+
+      # -- JVM --------------------------------------------------------------
+      # The API's heap, as a fraction of the maximum. A dashboard of raw bytes
+      # cannot answer "is this in trouble"; a fraction against the limit can.
+      - record: ekyc:jvm_heap_used_ratio
+        expr: |
+          sum(jvm_memory_used_bytes{job="ekyc-api", area="heap"})
+          /
+          clamp_min(
+            sum(jvm_memory_max_bytes{job="ekyc-api", area="heap"}),
+            1
+          )
+
+      # -- Sessions ---------------------------------------------------------
+      # The count of live verification sessions.
+      #
+      # Published by the API's own `ApiMetrics` as `ekyc_kyc_sessions_active`, a
+      # GAUGE — journeys start and finish, so the number goes down as well as up,
+      # and a counter could not express it.
+      #
+      # The value is read from the database by a scheduled job and pushed into
+      # the gauge, rather than being polled at scrape time. A scrape-time query
+      # would put a database round trip in the scrape path, where a slow query
+      # makes the scrape time out and takes the whole target down rather than
+      # one series.
+      #
+      # `max` rather than `sum`, because there is ONE API instance's worth of
+      # this gauge — and summing across instances would multiply the real
+      # count by the number of instances, which is a number that looks
+      # plausible and is wrong.
+      - record: ekyc:kyc_sessions_active
+        expr: |
+          max(ekyc_kyc_sessions_active)
+
+      # -- Kafka ------------------------------------------------------------
+      # Consumer lag, per topic. This is the metric that says the worker is
+      # falling behind, and it is the one the "THE WORKER" dashboard leads with.
+      #
+      # Read from the worker's JMX exporter, which publishes the Kafka client's
+      # own per-topic-partition MBeans under `kafka_consumer_topic_records_lag`.
+      # The partition is dropped here: a topic with twelve partitions produces
+      # twelve series, and what the dashboard wants is the topic's total.
+      - record: ekyc:kafka_consumer_lag:max
+        expr: |
+          max by (topic) (kafka_consumer_topic_records_lag)
+
+      # The rate of change of lag — is the worker catching up or falling
+      # further behind? The absolute lag says how far behind; the derivative
+      # says whether that is getting worse, which is the thing that pages.
+      - record: ekyc:kafka_consumer_lag_delta:rate5m
+        expr: |
+          delta(ekyc:kafka_consumer_lag:max[5m])
+
+      # -- Outbox ----------------------------------------------------------
+      # The outbox backlog: rows written but not yet published. A backlog that
+      # GROWS means events are being written faster than they are published,
+      # which is a stuck publisher rather than a slow one.
+      - record: ekyc:outbox_backlog:rows
+        expr: |
+          max(ekyc_outbox_unpublished_rows)
+
+      # The age of the OLDEST unpublished row, in seconds. This is the number
+      # that says "a customer is waiting on an event that has not gone out" —
+      # the row count alone can look small while one row sits for an hour.
+      - record: ekyc:outbox_oldest_unpublished_age_seconds
+        expr: |
+          max(ekyc_outbox_oldest_unpublished_age_seconds)
+
+      # -- Dead letters ----------------------------------------------------
+      # The depth of each domain's DLT. A rising DLT is the earliest signal
+      # that something is broken — MASTER.md task 9.13 calls it out by name:
+      # "a rising DLT depth is the earliest signal that something is broken".
+      - record: ekyc:dlt_depth:sum
+        expr: |
+          sum by (domain) (ekyc_dlt_depth)
+
+      # The rate of messages landing in the DLT, per domain.
+      - record: ekyc:dlt_rate:rate5m
+        expr: |
+          sum by (domain) (
+            rate(ekyc_dlt_messages_total[5m])
+          )
+
+      # -- Audit ------------------------------------------------------------
+      # Audit events written per minute, per tenant. The rate is the number
+      # that shows a gap — a drop to zero means the audit trail stopped.
+      - record: ekyc:audit_events_written:rate5m
+        expr: |
+          sum by (tenant) (
+            rate(ekyc_audit_events_written_total[5m])
+          )
+
+      # The audit chain verification result. This is a gauge of 1 (verified) or
+      # 0 (broken) and it is the metric the "THE AUDIT CHAIN" dashboard leads
+      # with, because a broken chain is the single worst state this platform
+      # can be in: the trail is supposed to be tamper-evident, and a broken
+      # chain means either tampering or a bug, and both need a human.
+      - record: ekyc:audit_chain_verified
+        expr: |
+          max(ekyc_audit_chain_verified)
+
+      # -- Rate limiting ----------------------------------------------------
+      # Requests rejected by the rate limiter, per LIMIT — not per tenant.
+      #
+      # The label is the limit's name (`ip`, `client`, `resume-ip`,
+      # `resume-session`), and that is deliberate on both sides.
+      #
+      # Not per tenant: a tenant label on a rejection counter would let a caller
+      # identify WHICH tenant was refused, which is a different and more
+      # sensitive fact than "the platform refused some requests" — and the
+      # refusal counter's job is to say that the limiter is working, not to
+      # publish who tripped it.
+      #
+      # Not per API key: the api key's identity is a high-cardinality label on
+      # a counter that increments on every refusal, and a counter with a
+      # per-key label is a cardinality problem waiting for a busy day.
+      - record: ekyc:rate_limit_rejections:rate5m
+        expr: |
+          sum by (limit) (
+            rate(ekyc_rate_limit_rejections_total[5m])
+          )
+
+      # -- Journey ----------------------------------------------------------
+      # The funnel. Each step of the customer journey counted as a total, and
+      # the RATE of each, so a dashboard can show "sessions created" against
+      # "sessions decided" on the same axis.
+      #
+      # The step names are the server's step types, so the labels match what
+      # the API and the worker actually call them.
+      #
+      # The counter carries TWO labels — `step` and `outcome` — and the outcome
+      # is dropped here. The funnel wants the TOTAL per step: how many
+      # customers got past each one. Splitting by outcome is the funnel
+      # dashboard's own job, and doing it here would multiply the series
+      # count for no gain.
+      - record: ekyc:journey_step_completions:rate5m
+        expr: |
+          sum by (step) (
+            rate(ekyc_journey_step_completions_total[5m])
+          )
+
+      # How long each step takes, per step type. OCR and liveness are the slow
+      # ones, and the dashboard is looking for exactly those.
+      #
+      # The `le` label must survive the aggregation — histogram_quantile needs
+      # it to know which bucket a sample fell into.
+      - record: ekyc:journey_step_duration_p95:rate5m
+        expr: |
+          histogram_quantile(0.95,
+            sum by (step, le) (
+              rate(ekyc_journey_step_duration_seconds_bucket[5m])
+            )
+          )
+
+      # -- Tenants ----------------------------------------------------------
+      # Requests per tenant.
+      #
+      # Read from the API's own `ekyc_requests_total` counter rather than from
+      # `http_server_requests_seconds_count`, because the HTTP metric carries
+      # no tenant label — Spring does not know the tenant — so summing it "by
+      # tenant" would produce a single unlabelled series and a dashboard panel
+      # that says "42" without saying whose 42 it is.
+      #
+      # The API's counter is incremented at the gateway, where the tenant is
+      # resolved from the credential, so its tenant label is the real one.
+      - record: ekyc:requests_per_tenant:rate5m
+        expr: |
+          sum by (tenant) (
+            rate(ekyc_requests_total[5m])
+          )
+
+  # -------------------------------------------------------------------------
+  # Alerting rules.
+  #
+  # Each alert has a `for` clause, so a single bad scrape does not page
+  # anyone. The thresholds are DEFAULTS for a local stack — they are not
+  # production SLOs, and MASTER.md's pilot hardening (task 10.9) is where
+  # they get set against real traffic.
+  # -------------------------------------------------------------------------
+  - name: ekyc.alerts
+    interval: 30s
+    rules:
+      # -- Kafka consumer lag ----------------------------------------------
+      - alert: KafkaConsumerLagHigh
+        expr: ekyc:kafka_consumer_lag:max > 1000
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Kafka consumer lag is high on {{ $labels.topic }}"
+          description: "The worker is {{ $value }} messages behind on {{ $labels.topic }}. The worker may be stuck or down."
+          runbook: "Check the worker's logs in Grafana (Loki) for the consumer group. If the worker is down, restart it — the outbox will replay anything unpublished."
+
+      # The lag that is still GROWING is worse than the lag that is merely
+      # large. A large flat lag is a backlog that is being worked through; a
+      # growing lag means it is not.
+      - alert: KafkaConsumerLagGrowing
+        expr: ekyc:kafka_consumer_lag_delta:rate5m > 100
+        for: 15m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Kafka consumer lag is growing on {{ $labels.topic }}"
+          description: "The lag on {{ $labels.topic }} has grown by {{ $value }} messages over the last 5 minutes. The worker is not keeping up."
+          runbook: "Check whether the worker is running and whether a poison message is blocking the partition."
+
+      # -- Outbox ----------------------------------------------------------
+      - alert: OutboxBacklogGrowing
+        expr: ekyc:outbox_backlog:rows > 100
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "The outbox backlog is growing"
+          description: "{{ $value }} events are written but not yet published. Events are being written faster than the publisher can send them."
+          runbook: "Check the outbox publisher in the worker's logs. A growing backlog means events are queued but not delivered."
+
+      - alert: OutboxOldestEventStuck
+        expr: ekyc:outbox_oldest_unpublished_age_seconds > 300
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "An outbox event has been unpublished for {{ $value }}s"
+          description: "The oldest unpublished event is {{ $value }} seconds old. A customer is waiting on an event that has not gone out."
+          runbook: "Check the outbox publisher's logs for a delivery failure. The publisher retries with backoff; if it has exhausted them, the event will be parked in the DLT."
+
+      # -- Dead letters ----------------------------------------------------
+      # "any DLT message" is the threshold MASTER.md asks for, so this fires on
+      # the first message rather than on a count. A dead letter means a
+      # message could not be processed after every retry — someone must look.
+      - alert: DeadLetterMessagePresent
+        expr: increase(ekyc_dlt_messages_total[5m]) > 0
+        for: 0m
+        labels:
+          severity: critical
+        annotations:
+          summary: "A message was dead-lettered in the {{ $labels.domain }} domain"
+          description: "{{ $value }} message(s) landed in the {{ $labels.domain }}.dlt in the last 5 minutes. The event was not processed."
+          runbook: "Read the dead-lettered message in Grafana (Loki) — the payload and the error are both there. Fix the cause, then replay the message."
+
+      # -- Audit chain -----------------------------------------------------
+      # A broken audit chain is the worst state this platform can be in.
+      - alert: AuditChainVerificationFailed
+        expr: ekyc:audit_chain_verified == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "The audit hash chain failed verification"
+          description: "The audit chain did not verify. A row has been altered, or the chain computation has a bug. Either way the decision trail cannot be trusted."
+          runbook: "Do NOT ignore this. Run the audit chain verification and find the row that breaks it. If it was tampering, escalate. If it was a bug, the hash chain implementation is wrong."
+
+      # -- API errors ------------------------------------------------------
+      - alert: ApiErrorRateHigh
+        expr: |
+          ekyc:http_error_ratio:rate5m > 0.05
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "The API's error rate on {{ $labels.uri }} is {{ $value | humanizePercentage }}"
+          description: "More than 5% of requests to {{ $labels.uri }} are failing. The customer journey is broken at this endpoint."
+          runbook: "Open the API's logs in Grafana (Loki) filtered to this endpoint, then check the correlation id from a failing request."
+
+      - alert: ApiLatencyHigh
+        expr: ekyc:http_latency_p95:rate5m > 2
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "The p95 latency on {{ $labels.uri }} is {{ $value }}s"
+          description: "95% of requests to {{ $labels.uri }} take longer than 2 seconds. Customers on slow connections will be abandoning the journey."
+          runbook: "Check the endpoint's own time series, then look for a slow database query behind it."
+
+      # -- Postgres --------------------------------------------------------
+      # Connection pool exhaustion. HikariCP's metric is
+      # hikaricp_connections_pending — the number of threads WAITING for a
+      # connection. A non-zero value for a sustained period means the pool is
+      # too small for the load, and requests will start timing out.
+      - alert: PostgresConnectionPoolExhausted
+        expr: max(hikaricp_connections_pending{job="ekyc-api"}) > 0
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "The API's connection pool is exhausted"
+          description: "{{ $value }} request(s) are waiting for a database connection. Requests will start timing out."
+          runbook: "Raise the pool size (EKYC_DB_POOL_SIZE) or find the query holding connections. Check for a slow query or a lock."
+
+      - alert: PostgresConnectionsNearLimit
+        expr: |
+          sum(hikaricp_connections_active{job="ekyc-api"})
+          /
+          clamp_min(sum(hikaricp_connections_max{job="ekyc-api"}), 1)
+          > 0.9
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "The API's connection pool is {{ $value | humanizePercentage }} used"
+          description: "The pool is nearly full. This will become an outage before it becomes a slow endpoint."
+          runbook: "Raise the pool size, or find the leak. A pool that stays full with low traffic is a leaked connection."
+
+      # -- JVM --------------------------------------------------------------
+      - alert: JvmHeapPressure
+        expr: ekyc:jvm_heap_used_ratio > 0.9
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "The API's heap is {{ $value | humanizePercentage }} used"
+          description: "The heap has been near its limit for 10 minutes. The API will start throwing OutOfMemoryError before it recovers."
+          runbook: "Take a heap dump and look for a leak. If it is a cache, it needs a bound."

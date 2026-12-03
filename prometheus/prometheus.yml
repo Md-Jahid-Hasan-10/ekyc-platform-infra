@@ -12,15 +12,15 @@
 #
 # Scrape a URL that the worker does not serve and Prometheus will report the
 # target as DOWN forever, which looks like a broken worker but is actually a
-# broken config. So the worker is NOT listed as an HTTP scrape target here.
+# broken config. So the worker is NOT listed as an HTTP scrape target.
 #
-# The worker's metrics are exposed over JMX. Reaching them from Prometheus
-# needs the JMX exporter (a Java agent) or a Prometheus JMX exporter sidecar.
-# That is deliberately out of scope for task 1.6 -- it is a Stage 9/10
-# concern (task 9.13 builds the dashboards), and it does not block any
-# current gate. Until then the worker's health is observed through its logs
-# (Loki) and through the Kafka consumer-lag metrics that the API's outbox
-# publisher exposes.
+# The worker IS scraped, but over JMX: its Micrometer registry is exported by
+# the Prometheus JMX exporter java agent, which serves Prometheus text on
+# port 9404 from inside the worker JVM. That was out of scope for task 1.6
+# and became required by task 9.13, because the "THE WORKER" dashboard cannot
+# show consumer lag without it. The worker only serves the exporter's port
+# when it is started with the -javaagent flag; when it is not, the target goes
+# DOWN and those panels show "no data", which is the truthful reading.
 
 global:
   scrape_interval: 15s
@@ -28,6 +28,16 @@ global:
   external_labels:
     env: sandbox
     platform: ekyc
+
+# The recording and alerting rules (task 9.13). The whole ./prometheus directory
+# is mounted read-only at /etc/prometheus, so this glob picks up rules/*.yml
+# without any further wiring.
+#
+# A rules file that is not listed here is a rules file that never runs, and
+# Prometheus starts up without complaint — so the glob is deliberately wide
+# rather than naming one file that might be added later.
+rule_files:
+  - /etc/prometheus/rules/*.yml
 
 scrape_configs:
   - job_name: prometheus
@@ -41,5 +51,26 @@ scrape_configs:
         labels:
           deployable: ekyc-api
 
-  # The worker is intentionally absent. See the note at the top of this file.
-  # It exposes no HTTP endpoint to scrape.
+  # The worker is scraped over JMX, not HTTP -- see the jmx-exporter scrape
+  # config below. It has no servlet web stack, so there is nothing on an HTTP
+  # port to scrape.
+
+  # The worker's metrics, via the Prometheus JMX exporter sidecar.
+  #
+  # The worker publishes its Micrometer registry over JMX (task 1.6's
+  # application.yml sets management.endpoints.jmx.exposure.include=*). The
+  # exporter runs as a Java agent inside the worker JVM and serves the
+  # registry as Prometheus text on port 9404 -- no HTTP stack in the worker
+  # itself, so this is the only way the numbers get out.
+  #
+  # The exporter is OPTIONAL in the local stack: if the worker was started
+  # without -javaagent, this target is DOWN and the worker panels show "no
+  # data". That is honest -- the metric genuinely is not there -- and it is
+  # why the worker dashboards also carry a Loki log panel, which works
+  # whether or not the exporter is attached.
+  - job_name: ekyc-worker
+    metrics_path: /metrics
+    static_configs:
+      - targets: ["worker:9404"]
+        labels:
+          deployable: ekyc-worker
