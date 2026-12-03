@@ -313,6 +313,154 @@ END $$;
 GRANT USAGE ON SCHEMA document TO ekyc_document_service;
 
 -- ---------------------------------------------------------------------------
+-- ekyc_ocr_service — the OCR module's writer (worker task 8.12).
+--
+-- WHY A SECOND OCR ROLE
+--
+-- The OCR schema already has an owner role, ekyc_ocr_app, with SELECT and INSERT
+-- on ocr.ocr_results. That role can READ a reading and WRITE a reading. It cannot
+-- CHANGE one.
+--
+-- But the OCR module has two kinds of write, and they are not the same power:
+--
+--   1. Recording what the engine READ. That is an INSERT.
+--   2. Recording what the customer SAID it should be. That is an UPDATE — and
+--      it is an update of a CRITICAL identity field, on a document that a bank
+--      will rely on.
+--
+-- The second is a different power from the first, and the reason is visible in
+-- MASTER.md's scenario #15: a correction to a CRITICAL field flags the case as
+-- HIGH RISK, because a customer changing their name, date of birth, document
+-- number or nationality is asserting that the document does not say what the
+-- platform read. That is either an innocent OCR failure or a customer altering
+-- a critical field, and the platform cannot tell which without a human.
+--
+-- So the correction power lives in its own role. A role that could both write
+-- a reading and then correct it away could manufacture a reading that never
+-- came from the engine and then erase the evidence of having done so — which
+-- is exactly what the dual-field table exists to prevent.
+--
+-- NO DELETE. A deleted reading is evidence that no longer exists, and the whole
+-- point of keeping ocr_value and corrected_value side by side is that the
+-- evidence survives. Deleting a reading belongs to a named retention role when
+-- that requirement lands — not to a general service capability.
+--
+-- NO DDL. The role does not own the schema and cannot change it.
+--
+-- The table-level grant is in the worker's ocr/V1__create_ocr_results.sql — a
+-- GRANT on a table that does not exist yet fails, and the table is created by
+-- the migration, later, when the worker starts.
+-- ---------------------------------------------------------------------------
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'ekyc_ocr_service') THEN
+    CREATE ROLE ekyc_ocr_service LOGIN PASSWORD 'ekyc_local_dev'
+      NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS;
+  END IF;
+END $$;
+
+GRANT USAGE ON SCHEMA ocr TO ekyc_ocr_service;
+
+-- AND ON THE AUDIT SCHEMA.
+--
+-- The correction path writes to ocr.ocr_results, to ocr.ocr_risk_flags AND to
+-- audit.audit_events, and those three writes must commit TOGETHER. A correction
+-- that committed without its audit event would leave a changed critical identity
+-- field with no record of who changed it — which is the exact state the
+-- requirement forbids ("every correction is AUDITED — who corrected, when, from
+-- what, to what").
+--
+-- Two DataSources would mean two connections and two commits, because Spring
+-- binds a transaction's connection by DataSource INSTANCE. So the correction
+-- service uses ONE pool whose role holds rights on both schemas, exactly as
+-- the audit consumer already does for audit + shared.
+--
+-- The grant is USAGE on the schema only. The table-level grant — SELECT and
+-- INSERT on audit.audit_events, and deliberately NO DELETE and NO UPDATE — is
+-- in the worker's audit/V4__grant_ocr_service_audit.sql, because a GRANT on a
+-- table that does not exist yet fails and the table is created by the
+-- migration, later, when the worker starts.
+--
+-- WHY SELECT AND NOT JUST INSERT. An audit event is appended to a HASH CHAIN,
+-- so appending one requires reading the chain's tail: the sequence number and
+-- the previous hash of the new row are computed from the row above it. A role
+-- with INSERT alone cannot append to a chain, because it cannot see where the
+-- chain currently ends.
+--
+-- The read is not a cross-tenant leak, because audit.audit_events has RLS
+-- enabled and forced with the canonical tenant policy — the role reads only the
+-- tenant whose context its own transaction established.
+--
+-- NOTE THE MIGRATION PATH. The grant lives in the AUDIT schema's migration,
+-- not in the OCR schema's, because a grant on a table lives in the migration of
+-- the schema that OWNS the table. The worker migrates `ocr` BEFORE `audit`
+-- (SchemaDataSourceProperties.WORKER_SCHEMAS), so a GRANT on audit.audit_events
+-- inside an OCR migration would fail on every fresh deployment with "relation
+-- audit.audit_events does not exist".
+GRANT USAGE ON SCHEMA audit TO ekyc_ocr_service;
+
+-- ---------------------------------------------------------------------------
+-- ekyc_risk_service — the risk module's evaluator (worker task 9.4).
+--
+-- EVALUATING A CASE and OVERRIDING A HUMAN DECISION ABOUT IT ARE DIFFERENT
+-- POWERS. The `ekyc_risk_app` role reads the factor catalogue, the weights and
+-- the thresholds. The service role may additionally INSERT a result and INSERT
+-- an override.
+--
+-- A role that could do both on its own initiative could compute a score and then
+-- change it without anybody having decided anything — and the override record
+-- exists precisely so that a human decision is attributable, so a machine-written
+-- override stamped MAKER would be a lie.
+--
+-- ONE POOL, THREE SCHEMAS. The evaluation path writes to risk.risk_results AND to
+-- audit.audit_events, and those two writes must commit TOGETHER. A stored risk
+-- result with no audit event is a decision nobody can see was made, and an audit
+-- event for a result that does not exist is an event about nothing. Two
+-- DataSources would mean two connections and two commits, because Spring binds a
+-- transaction's connection by DataSource INSTANCE.
+--
+-- The third schema is ocr, and it is READ-ONLY, and the reason is scenario #15.
+-- The risk module must know whether a CRITICAL field was corrected, because a
+-- correction to a critical field is itself a risk signal. The flag lives in the
+-- OCR module's table (ocr.ocr_risk_flags), because only the OCR module knows
+-- which fields are CRITICAL. And the risk score is computed from the ORIGINAL
+-- read — never from the customer's corrected value, or a customer could edit
+-- their way out of a risk signal.
+--
+-- The table-level grants are in the worker's risk/V1__create_risk_tables.sql, in
+-- the audit schema's own migration (audit/V5), and in the ocr schema's own
+-- migration (ocr/V3), because a GRANT on a table that does not exist yet fails
+-- and the tables are created by the migrations, later, when the worker starts.
+--
+-- The role is narrow: USAGE on three schemas; SELECT and INSERT on the risk
+-- tables and on audit.audit_events; SELECT ONLY on ocr.ocr_risk_flags; and
+-- NOTHING else — no UPDATE, no DELETE, no DDL. The audit trail stays append-only,
+-- the versioned weights stay immutable, and the OCR flag stays append-only: a
+-- version is a promise about what was in force, and an editable row breaks that
+-- promise retroactively.
+-- ---------------------------------------------------------------------------
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'ekyc_risk_service') THEN
+    CREATE ROLE ekyc_risk_service LOGIN PASSWORD 'ekyc_local_dev'
+      NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS;
+  END IF;
+END $$;
+
+GRANT USAGE ON SCHEMA risk TO ekyc_risk_service;
+
+-- AND ON THE AUDIT SCHEMA — for the same reason the OCR correction service has
+-- it: the result and its audit event must commit together.
+GRANT USAGE ON SCHEMA audit TO ekyc_risk_service;
+
+-- AND ON THE OCR SCHEMA — to READ the HIGH RISK flag. Scenario #15: a
+-- correction to a CRITICAL field flags the case as HIGH RISK, and the risk
+-- module is the module that grades the case. The table-level grant is SELECT
+-- only, and lives in ocr/V3, because a GRANT on a table that does not exist yet
+-- fails and this script runs BEFORE Flyway creates it.
+GRANT USAGE ON SCHEMA ocr TO ekyc_risk_service;
+
+-- ---------------------------------------------------------------------------
 -- ekyc_audit_discovery — the tenant-discovery function's owner (task 5.10).
 --
 -- THE ONE ROLE IN THE PLATFORM WITH BYPASSRLS.
