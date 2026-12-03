@@ -18,11 +18,17 @@
 --   ekyc_shared_publisher  SELECT, UPDATE on shared.outbox
 --   ekyc_audit_consumer    SELECT, INSERT on audit.audit_events
 --                           SELECT, INSERT on shared.consumer_dedup
+--                           INSERT on workflow.audit_projection  (task 5.13)
 --   ekyc_audit_retention   SELECT, DELETE on audit.audit_events
 --   ekyc_document_service  SELECT, INSERT, UPDATE on document.documents
 --
 -- They are separate from the schema-owner roles because they hold DIFFERENT
 -- powers, and a role's powers are the module boundary in this system.
+--
+-- Note the third schema on the consumer: `workflow` is the API's schema, and
+-- the consumer reaches it ONLY to append to the audit read projection (task
+-- 5.13) — INSERT and nothing else. The reasoning is in the role's own block
+-- below.
 --
 -- Note the third one: ekyc_audit_retention is the ONLY role that may DELETE
 -- an audit row. The audit trail is append-only (decision D20), and the role
@@ -177,6 +183,28 @@ GRANT USAGE ON SCHEMA shared TO ekyc_shared_publisher;
 -- one role" invariant. It is deliberate and it is narrow: the two schemas it
 -- spans are the two whose writes must be atomic with each other, and the
 -- powers it holds on them are the minimum that pairing requires.
+--
+-- AND A THIRD SCHEMA, FOR TASK 5.13.
+--
+-- The consumer also writes the audit READ PROJECTION into
+-- `workflow.audit_projection`, so the API can serve a case's decision trail
+-- from its own schema. That write must commit with the audit write, so it
+-- goes through the same pool, on the same connection, in the same
+-- transaction.
+--
+-- The privilege is the narrowest in the platform: INSERT on that one table
+-- and NOTHING ELSE. No SELECT (the worker appends and never reads back — and
+-- a role that could read every tenant's projection could read every tenant's
+-- audit trail through it), no UPDATE, no DELETE, no DDL, and no rights on any
+-- other table in `workflow`.
+--
+-- Only the SCHEMA-level USAGE grant belongs here — the table-level grant
+-- cannot, because a GRANT on a table that does not exist yet FAILS. The
+-- projection table is created by ekyc-api's
+-- `workflow/V7__create_audit_projection.sql`, in the API's own Flyway
+-- instance, in a different repository. So the TABLE-level grant lives in the
+-- worker's `audit/V3__grant_audit_projection.sql`, which runs after the
+-- API's migration has created the table.
 -- ---------------------------------------------------------------------------
 DO $$
 BEGIN
@@ -188,6 +216,15 @@ END $$;
 
 GRANT USAGE ON SCHEMA audit  TO ekyc_audit_consumer;
 GRANT USAGE ON SCHEMA shared TO ekyc_audit_consumer;
+
+-- Task 5.13. The audit consumer's THIRD schema.
+--
+-- Schema USAGE is only the right to RESOLVE names — it is not table access.
+-- The INSERT on `workflow.audit_projection` itself is in the worker's
+-- `audit/V3__grant_audit_projection.sql`, because a GRANT on a table that does
+-- not exist yet fails, and this script runs BEFORE either Flyway instance has
+-- created anything.
+GRANT USAGE ON SCHEMA workflow TO ekyc_audit_consumer;
 
 -- ---------------------------------------------------------------------------
 -- ekyc_audit_retention — the retention job's role (worker task 5.10).
