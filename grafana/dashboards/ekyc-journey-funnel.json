@@ -1,0 +1,327 @@
+{
+  "uid": "ekyc-journey-funnel",
+  "title": "THE JOURNEY FUNNEL",
+  "description": "Where do customers abandon? Each step of the journey as a completion count, with the drop-off between steps. The single most useful dashboard for the pilot.",
+  "tags": [
+    "ekyc",
+    "journey",
+    "funnel",
+    "pilot"
+  ],
+  "editable": true,
+  "graphTooltip": 1,
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "30s",
+  "time": {
+    "from": "now-6h",
+    "to": "now"
+  },
+  "timepicker": {},
+  "timezone": "browser",
+  "links": [],
+  "panels": [
+    {
+      "id": 1,
+      "title": "Step completions",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "ekyc-prometheus"
+      },
+      "gridPos": {
+        "h": 9,
+        "w": 24,
+        "x": 0,
+        "y": 0
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "ekyc-prometheus"
+          },
+          "editorMode": "code",
+          "expr": "ekyc:journey_step_completions:rate5m",
+          "legendFormat": "{{step}}",
+          "range": true,
+          "refId": "A"
+        }
+      ],
+      "description": "How many customers reached a terminal outcome at each step, per second. SUCCESSFUL completions -- not attempts -- because a step a customer retried three times is one customer, and counting attempts would make the funnel wrong in a way the panel cannot show.",
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ops",
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 1,
+            "fillOpacity": 0,
+            "showPoints": "never",
+            "spanNulls": false,
+            "stacking": {
+              "mode": "normal"
+            },
+            "axisLabel": "",
+            "scaleDistribution": {
+              "type": "linear"
+            }
+          }
+        },
+        "overrides": []
+      },
+      "options": {},
+      "links": [
+        {
+          "title": "STEP LOGS",
+          "url": "http://localhost:3000/explore?left=%7B%22datasource%22%3A+%22ekyc-loki%22%2C+%22queries%22%3A+%5B%7B%22refId%22%3A+%22A%22%2C+%22datasource%22%3A+%7B%22type%22%3A+%22loki%22%2C+%22uid%22%3A+%22ekyc-loki%22%7D%2C+%22expr%22%3A+%22%7Bjob%3D%5C%22ekyc-api%5C%22%7D%7C~+%5C%22%28%3Fi%29step%5C%22%22%7D%5D%2C+%22range%22%3A+%7B%22from%22%3A+%22now-1h%22%2C+%22to%22%3A+%22now%22%7D%7D",
+          "targetBlank": true
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "title": "Step outcomes (success vs failure)",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "ekyc-prometheus"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 9
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "ekyc-prometheus"
+          },
+          "editorMode": "code",
+          "expr": "sum by (step, outcome) (rate(ekyc_journey_step_completions_total[5m]))",
+          "legendFormat": "{{step}} {{outcome}}",
+          "range": true,
+          "refId": "A"
+        }
+      ],
+      "description": "The same completions, split by outcome. This is where a failing step shows up as a band of FAILED rather than a drop in the total.",
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ops",
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 1,
+            "fillOpacity": 0,
+            "showPoints": "never",
+            "spanNulls": false,
+            "stacking": {
+              "mode": "none"
+            },
+            "axisLabel": "",
+            "scaleDistribution": {
+              "type": "linear"
+            }
+          }
+        },
+        "overrides": []
+      },
+      "options": {},
+      "links": [
+        {
+          "title": "STEP LOGS",
+          "url": "http://localhost:3000/explore?left=%7B%22datasource%22%3A+%22ekyc-loki%22%2C+%22queries%22%3A+%5B%7B%22refId%22%3A+%22A%22%2C+%22datasource%22%3A+%7B%22type%22%3A+%22loki%22%2C+%22uid%22%3A+%22ekyc-loki%22%7D%2C+%22expr%22%3A+%22%7Bjob%3D%5C%22ekyc-api%5C%22%7D%7C~+%5C%22%28%3Fi%29step%5C%22%22%7D%5D%2C+%22range%22%3A+%7B%22from%22%3A+%22now-1h%22%2C+%22to%22%3A+%22now%22%7D%7D",
+          "targetBlank": true
+        }
+      ]
+    },
+    {
+      "id": 3,
+      "title": "Failure rate per step",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "ekyc-prometheus"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 9
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "ekyc-prometheus"
+          },
+          "editorMode": "code",
+          "expr": "sum by (step) (rate(ekyc_journey_step_completions_total{outcome=~'FAILED|REJECTED'}[5m])) / clamp_min(sum by (step) (rate(ekyc_journey_step_completions_total[5m])), 0.001)",
+          "legendFormat": "{{step}}",
+          "range": true,
+          "refId": "A"
+        }
+      ],
+      "description": "The share of each step's completions that failed. A RATIO, so a step with 3 failures out of 3 does not look worse than a step with 3 failures out of 3,000 -- which it does.",
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 1,
+            "fillOpacity": 0,
+            "showPoints": "never",
+            "spanNulls": false,
+            "stacking": {
+              "mode": "none"
+            },
+            "axisLabel": "",
+            "scaleDistribution": {
+              "type": "linear"
+            }
+          },
+          "decimals": 3
+        },
+        "overrides": []
+      },
+      "options": {},
+      "links": [
+        {
+          "title": "FAILURE LOGS",
+          "url": "http://localhost:3000/explore?left=%7B%22datasource%22%3A+%22ekyc-loki%22%2C+%22queries%22%3A+%5B%7B%22refId%22%3A+%22A%22%2C+%22datasource%22%3A+%7B%22type%22%3A+%22loki%22%2C+%22uid%22%3A+%22ekyc-loki%22%7D%2C+%22expr%22%3A+%22%7Bjob%3D%5C%22ekyc-api%5C%22%7D%7C~+%5C%22%28%3Fi%29step%5C%22%22%7D%5D%2C+%22range%22%3A+%7B%22from%22%3A+%22now-1h%22%2C+%22to%22%3A+%22now%22%7D%7D",
+          "targetBlank": true
+        }
+      ]
+    },
+    {
+      "id": 4,
+      "title": "Sessions created vs sessions decided",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "ekyc-prometheus"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 17
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "ekyc-prometheus"
+          },
+          "editorMode": "code",
+          "expr": "sum(rate(ekyc_journey_step_completions_total{step='PHONE_OTP'}[5m]))",
+          "legendFormat": "sessions started",
+          "range": true,
+          "refId": "A"
+        }
+      ],
+      "description": "Sessions created, per second. Compare this against the sessions-decided line: a widening gap is customers starting and not finishing.",
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ops",
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 1,
+            "fillOpacity": 0,
+            "showPoints": "never",
+            "spanNulls": false,
+            "stacking": {
+              "mode": "none"
+            },
+            "axisLabel": "",
+            "scaleDistribution": {
+              "type": "linear"
+            }
+          }
+        },
+        "overrides": []
+      },
+      "options": {},
+      "links": [
+        {
+          "title": "SESSION LOGS",
+          "url": "http://localhost:3000/explore?left=%7B%22datasource%22%3A+%22ekyc-loki%22%2C+%22queries%22%3A+%5B%7B%22refId%22%3A+%22A%22%2C+%22datasource%22%3A+%7B%22type%22%3A+%22loki%22%2C+%22uid%22%3A+%22ekyc-loki%22%7D%2C+%22expr%22%3A+%22%7Bjob%3D%5C%22ekyc-api%5C%22%7D%7C~+%5C%22%28%3Fi%29step%5C%22%22%7D%5D%2C+%22range%22%3A+%7B%22from%22%3A+%22now-1h%22%2C+%22to%22%3A+%22now%22%7D%7D",
+          "targetBlank": true
+        }
+      ]
+    },
+    {
+      "id": 5,
+      "title": "Sessions decided",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "ekyc-prometheus"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 17
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "ekyc-prometheus"
+          },
+          "editorMode": "code",
+          "expr": "sum(rate(ekyc_journey_step_completions_total{step='FACE_MATCH', outcome='SUCCESS'}[5m]))",
+          "legendFormat": "sessions decided",
+          "range": true,
+          "refId": "A"
+        }
+      ],
+      "description": "Sessions that got all the way past the face match. The gap against 'sessions created' is the abandonment rate.",
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ops",
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 1,
+            "fillOpacity": 0,
+            "showPoints": "never",
+            "spanNulls": false,
+            "stacking": {
+              "mode": "none"
+            },
+            "axisLabel": "",
+            "scaleDistribution": {
+              "type": "linear"
+            }
+          }
+        },
+        "overrides": []
+      },
+      "options": {},
+      "links": [
+        {
+          "title": "SESSION LOGS",
+          "url": "http://localhost:3000/explore?left=%7B%22datasource%22%3A+%22ekyc-loki%22%2C+%22queries%22%3A+%5B%7B%22refId%22%3A+%22A%22%2C+%22datasource%22%3A+%7B%22type%22%3A+%22loki%22%2C+%22uid%22%3A+%22ekyc-loki%22%7D%2C+%22expr%22%3A+%22%7Bjob%3D%5C%22ekyc-api%5C%22%7D%7C~+%5C%22%28%3Fi%29step%5C%22%22%7D%5D%2C+%22range%22%3A+%7B%22from%22%3A+%22now-1h%22%2C+%22to%22%3A+%22now%22%7D%7D",
+          "targetBlank": true
+        }
+      ]
+    }
+  ],
+  "annotations": {
+    "list": [
+      {
+        "builtIn": 1,
+        "datasource": {
+          "type": "grafana",
+          "uid": "-- Grafana --"
+        },
+        "enable": true,
+        "hide": true,
+        "iconColor": "rgba(0, 211, 255, 1)",
+        "name": "Annotations & Alerts",
+        "type": "dashboard"
+      }
+    ]
+  }
+}

@@ -1,0 +1,245 @@
+{
+  "uid": "ekyc-tenant-activity",
+  "title": "TENANT ACTIVITY",
+  "description": "Who is using the platform, and who is hitting the limits? Requests per tenant and rate-limit rejections.",
+  "tags": [
+    "ekyc",
+    "tenant"
+  ],
+  "editable": true,
+  "graphTooltip": 1,
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "30s",
+  "time": {
+    "from": "now-6h",
+    "to": "now"
+  },
+  "timepicker": {},
+  "timezone": "browser",
+  "links": [],
+  "panels": [
+    {
+      "id": 1,
+      "title": "Requests per tenant",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "ekyc-prometheus"
+      },
+      "gridPos": {
+        "h": 9,
+        "w": 12,
+        "x": 0,
+        "y": 0
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "ekyc-prometheus"
+          },
+          "editorMode": "code",
+          "expr": "ekyc:requests_per_tenant:rate5m",
+          "legendFormat": "{{tenant}}",
+          "range": true,
+          "refId": "A"
+        }
+      ],
+      "description": "Requests per second, per tenant. Read from the API's own counter rather than from the HTTP metric, because the HTTP metric carries no tenant label -- Spring does not know the tenant, so summing it 'by tenant' would produce a single unlabelled series.",
+      "fieldConfig": {
+        "defaults": {
+          "unit": "reqps",
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 1,
+            "fillOpacity": 0,
+            "showPoints": "never",
+            "spanNulls": false,
+            "stacking": {
+              "mode": "normal"
+            },
+            "axisLabel": "",
+            "scaleDistribution": {
+              "type": "linear"
+            }
+          }
+        },
+        "overrides": []
+      },
+      "options": {},
+      "links": [
+        {
+          "title": "TENANT LOGS",
+          "url": "http://localhost:3000/explore?left=%7B%22datasource%22%3A+%22ekyc-loki%22%2C+%22queries%22%3A+%5B%7B%22refId%22%3A+%22A%22%2C+%22datasource%22%3A+%7B%22type%22%3A+%22loki%22%2C+%22uid%22%3A+%22ekyc-loki%22%7D%2C+%22expr%22%3A+%22%7Bjob%3D%5C%22ekyc-api%5C%22%7D%7C~+%5C%22%28%3Fi%29tenant%7Capi.%3Fkey%5C%22%22%7D%5D%2C+%22range%22%3A+%7B%22from%22%3A+%22now-1h%22%2C+%22to%22%3A+%22now%22%7D%7D",
+          "targetBlank": true
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "title": "Rate-limit rejections",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "ekyc-prometheus"
+      },
+      "gridPos": {
+        "h": 9,
+        "w": 12,
+        "x": 12,
+        "y": 0
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "ekyc-prometheus"
+          },
+          "editorMode": "code",
+          "expr": "ekyc:rate_limit_rejections:rate5m",
+          "legendFormat": "{{limit}}",
+          "range": true,
+          "refId": "A"
+        }
+      ],
+      "description": "Requests refused by the rate limiter, per LIMIT rather than per tenant. The label is deliberately not the tenant: which tenant was refused is a more sensitive fact than 'the platform refused some requests', and this counter's job is to say the limiter is working.",
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ops",
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 1,
+            "fillOpacity": 0,
+            "showPoints": "never",
+            "spanNulls": false,
+            "stacking": {
+              "mode": "normal"
+            },
+            "axisLabel": "",
+            "scaleDistribution": {
+              "type": "linear"
+            }
+          }
+        },
+        "overrides": []
+      },
+      "options": {},
+      "links": [
+        {
+          "title": "TENANT LOGS",
+          "url": "http://localhost:3000/explore?left=%7B%22datasource%22%3A+%22ekyc-loki%22%2C+%22queries%22%3A+%5B%7B%22refId%22%3A+%22A%22%2C+%22datasource%22%3A+%7B%22type%22%3A+%22loki%22%2C+%22uid%22%3A+%22ekyc-loki%22%7D%2C+%22expr%22%3A+%22%7Bjob%3D%5C%22ekyc-api%5C%22%7D%7C~+%5C%22%28%3Fi%29tenant%7Capi.%3Fkey%5C%22%22%7D%5D%2C+%22range%22%3A+%7B%22from%22%3A+%22now-1h%22%2C+%22to%22%3A+%22now%22%7D%7D",
+          "targetBlank": true
+        }
+      ]
+    },
+    {
+      "id": 3,
+      "title": "Tenant request rate",
+      "type": "table",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "ekyc-prometheus"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 9
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "ekyc-prometheus"
+          },
+          "editorMode": "code",
+          "expr": "ekyc:requests_per_tenant:rate5m",
+          "legendFormat": "{{__label_names}}",
+          "range": true,
+          "refId": "A"
+        }
+      ],
+      "description": "Requests per second for each tenant over the last five minutes. The table is for the question the time series cannot answer: which tenant is the biggest, and which one is new.",
+      "fieldConfig": {
+        "defaults": {
+          "unit": "reqps",
+          "custom": {}
+        },
+        "overrides": []
+      },
+      "options": {
+        "showHeader": true
+      },
+      "links": [
+        {
+          "title": "TENANT LOGS",
+          "url": "http://localhost:3000/explore?left=%7B%22datasource%22%3A+%22ekyc-loki%22%2C+%22queries%22%3A+%5B%7B%22refId%22%3A+%22A%22%2C+%22datasource%22%3A+%7B%22type%22%3A+%22loki%22%2C+%22uid%22%3A+%22ekyc-loki%22%7D%2C+%22expr%22%3A+%22%7Bjob%3D%5C%22ekyc-api%5C%22%7D%7C~+%5C%22%28%3Fi%29tenant%7Capi.%3Fkey%5C%22%22%7D%5D%2C+%22range%22%3A+%7B%22from%22%3A+%22now-1h%22%2C+%22to%22%3A+%22now%22%7D%7D",
+          "targetBlank": true
+        }
+      ]
+    },
+    {
+      "id": 4,
+      "title": "Rejections per limit",
+      "type": "table",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "ekyc-prometheus"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 9
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "ekyc-prometheus"
+          },
+          "editorMode": "code",
+          "expr": "ekyc:rate_limit_rejections:rate5m",
+          "legendFormat": "{{__label_names}}",
+          "range": true,
+          "refId": "A"
+        }
+      ],
+      "description": "Rejections per second, per limit. An 'ip' limit rejecting means one client is hammering; a 'client' limit rejecting means one tenant is.",
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ops",
+          "custom": {}
+        },
+        "overrides": []
+      },
+      "options": {
+        "showHeader": true
+      },
+      "links": [
+        {
+          "title": "TENANT LOGS",
+          "url": "http://localhost:3000/explore?left=%7B%22datasource%22%3A+%22ekyc-loki%22%2C+%22queries%22%3A+%5B%7B%22refId%22%3A+%22A%22%2C+%22datasource%22%3A+%7B%22type%22%3A+%22loki%22%2C+%22uid%22%3A+%22ekyc-loki%22%7D%2C+%22expr%22%3A+%22%7Bjob%3D%5C%22ekyc-api%5C%22%7D%7C~+%5C%22%28%3Fi%29tenant%7Capi.%3Fkey%5C%22%22%7D%5D%2C+%22range%22%3A+%7B%22from%22%3A+%22now-1h%22%2C+%22to%22%3A+%22now%22%7D%7D",
+          "targetBlank": true
+        }
+      ]
+    }
+  ],
+  "annotations": {
+    "list": [
+      {
+        "builtIn": 1,
+        "datasource": {
+          "type": "grafana",
+          "uid": "-- Grafana --"
+        },
+        "enable": true,
+        "hide": true,
+        "iconColor": "rgba(0, 211, 255, 1)",
+        "name": "Annotations & Alerts",
+        "type": "dashboard"
+      }
+    ]
+  }
+}

@@ -3,9 +3,14 @@
 # Points Grafana at the grafana/dashboards/ directory. Any dashboard JSON
 # dropped there is loaded automatically -- no import, no API call.
 #
-# There are NO dashboards in this repository yet. The real dashboards are
-# task 9.13. This file only establishes the provider so that task 9.13 is a
-# matter of adding JSON files, not wiring.
+# The dashboards themselves are task 9.13. They are GENERATED, not hand-written:
+# scripts/build_dashboards.py writes them, and scripts/test_dashboards.py checks
+# them against the recording rules, the datasource provisioning, and the log
+# links they carry.
+#
+# The generator exists because a dashboard is a few thousand lines of JSON
+# whose meaningful parts are the PromQL and the log link -- and those are
+# exactly the parts that get broken by copying JSON between dashboards.
 
 apiVersion: 1
 
@@ -20,5 +25,8 @@ providers:
     updateIntervalSeconds: 30
     allowUiUpdates: true
     options:
-      path: /var/lib/grafana/dashboards
+      # NOT /var/lib/grafana/dashboards -- the grafana-data volume is mounted
+      # at /var/lib/grafana and shadows anything beneath it. See the comment
+      # in docker-compose.yml.
+      path: /etc/grafana/dashboards
       foldersFromFilesStructure: false
