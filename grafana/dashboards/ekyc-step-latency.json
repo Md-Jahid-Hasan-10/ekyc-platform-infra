@@ -1,0 +1,271 @@
+{
+  "uid": "ekyc-step-latency",
+  "title": "STEP LATENCY",
+  "description": "Which step is slow, and which one is failing? Per-step duration percentiles and per-step failure rates.",
+  "tags": [
+    "ekyc",
+    "journey",
+    "latency"
+  ],
+  "editable": true,
+  "graphTooltip": 1,
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "30s",
+  "time": {
+    "from": "now-6h",
+    "to": "now"
+  },
+  "timepicker": {},
+  "timezone": "browser",
+  "links": [],
+  "panels": [
+    {
+      "id": 1,
+      "title": "p95 step duration",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "ekyc-prometheus"
+      },
+      "gridPos": {
+        "h": 9,
+        "w": 12,
+        "x": 0,
+        "y": 0
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "ekyc-prometheus"
+          },
+          "editorMode": "code",
+          "expr": "ekyc:journey_step_duration_p95:rate5m",
+          "legendFormat": "{{step}}",
+          "range": true,
+          "refId": "A"
+        }
+      ],
+      "description": "The 95th percentile of each step's duration. OCR and liveness are the slow ones and this is the panel that finds them. p95 rather than the average because the average hides the slow tail that customers feel.",
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 1,
+            "fillOpacity": 0,
+            "showPoints": "never",
+            "spanNulls": false,
+            "stacking": {
+              "mode": "none"
+            },
+            "axisLabel": "",
+            "scaleDistribution": {
+              "type": "linear"
+            }
+          },
+          "decimals": 3
+        },
+        "overrides": []
+      },
+      "options": {},
+      "links": [
+        {
+          "title": "STEP LOGS",
+          "url": "http://localhost:3000/explore?left=%7B%22datasource%22%3A+%22ekyc-loki%22%2C+%22queries%22%3A+%5B%7B%22refId%22%3A+%22A%22%2C+%22datasource%22%3A+%7B%22type%22%3A+%22loki%22%2C+%22uid%22%3A+%22ekyc-loki%22%7D%2C+%22expr%22%3A+%22%7Bjob%3D%5C%22ekyc-api%5C%22%7D%7C~+%5C%22%28%3Fi%29step%5C%22%22%7D%5D%2C+%22range%22%3A+%7B%22from%22%3A+%22now-1h%22%2C+%22to%22%3A+%22now%22%7D%7D",
+          "targetBlank": true
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "title": "Step duration p95, all steps on one axis",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "ekyc-prometheus"
+      },
+      "gridPos": {
+        "h": 9,
+        "w": 12,
+        "x": 12,
+        "y": 0
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "ekyc-prometheus"
+          },
+          "editorMode": "code",
+          "expr": "ekyc:journey_step_duration_p95:rate5m",
+          "legendFormat": "{{step}}",
+          "range": true,
+          "refId": "A"
+        }
+      ],
+      "description": "The same percentiles, plotted together so the slow steps are obvious rather than inferred from a legend.",
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 1,
+            "fillOpacity": 0,
+            "showPoints": "never",
+            "spanNulls": false,
+            "stacking": {
+              "mode": "none"
+            },
+            "axisLabel": "",
+            "scaleDistribution": {
+              "type": "linear"
+            }
+          },
+          "decimals": 3
+        },
+        "overrides": []
+      },
+      "options": {},
+      "links": [
+        {
+          "title": "STEP LOGS",
+          "url": "http://localhost:3000/explore?left=%7B%22datasource%22%3A+%22ekyc-loki%22%2C+%22queries%22%3A+%5B%7B%22refId%22%3A+%22A%22%2C+%22datasource%22%3A+%7B%22type%22%3A+%22loki%22%2C+%22uid%22%3A+%22ekyc-loki%22%7D%2C+%22expr%22%3A+%22%7Bjob%3D%5C%22ekyc-api%5C%22%7D%7C~+%5C%22%28%3Fi%29step%5C%22%22%7D%5D%2C+%22range%22%3A+%7B%22from%22%3A+%22now-1h%22%2C+%22to%22%3A+%22now%22%7D%7D",
+          "targetBlank": true
+        }
+      ]
+    },
+    {
+      "id": 3,
+      "title": "Failure rate per step type",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "ekyc-prometheus"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 9
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "ekyc-prometheus"
+          },
+          "editorMode": "code",
+          "expr": "sum by (step) (rate(ekyc_journey_step_completions_total{outcome='FAILED'}[5m])) / clamp_min(sum by (step) (rate(ekyc_journey_step_completions_total[5m])), 0.001)",
+          "legendFormat": "{{step}}",
+          "range": true,
+          "refId": "A"
+        }
+      ],
+      "description": "The share of each step's attempts that failed. A step that is slow AND failing is a different problem from a step that is slow and working.",
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 1,
+            "fillOpacity": 0,
+            "showPoints": "never",
+            "spanNulls": false,
+            "stacking": {
+              "mode": "none"
+            },
+            "axisLabel": "",
+            "scaleDistribution": {
+              "type": "linear"
+            }
+          },
+          "decimals": 3
+        },
+        "overrides": []
+      },
+      "options": {},
+      "links": [
+        {
+          "title": "FAILURE LOGS",
+          "url": "http://localhost:3000/explore?left=%7B%22datasource%22%3A+%22ekyc-loki%22%2C+%22queries%22%3A+%5B%7B%22refId%22%3A+%22A%22%2C+%22datasource%22%3A+%7B%22type%22%3A+%22loki%22%2C+%22uid%22%3A+%22ekyc-loki%22%7D%2C+%22expr%22%3A+%22%7Bjob%3D%5C%22ekyc-api%5C%22%7D%7C~+%5C%22%28%3Fi%29step%5C%22%22%7D%5D%2C+%22range%22%3A+%7B%22from%22%3A+%22now-1h%22%2C+%22to%22%3A+%22now%22%7D%7D",
+          "targetBlank": true
+        }
+      ]
+    },
+    {
+      "id": 4,
+      "title": "Step completion rate",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "ekyc-prometheus"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 9
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "ekyc-prometheus"
+          },
+          "editorMode": "code",
+          "expr": "sum by (step) (rate(ekyc_journey_step_completions_total[5m]))",
+          "legendFormat": "{{step}}",
+          "range": true,
+          "refId": "A"
+        }
+      ],
+      "description": "Completions per second, per step. Together with the failure rate above, this gives both the volume and the quality of each step.",
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ops",
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 1,
+            "fillOpacity": 0,
+            "showPoints": "never",
+            "spanNulls": false,
+            "stacking": {
+              "mode": "normal"
+            },
+            "axisLabel": "",
+            "scaleDistribution": {
+              "type": "linear"
+            }
+          }
+        },
+        "overrides": []
+      },
+      "options": {},
+      "links": [
+        {
+          "title": "STEP LOGS",
+          "url": "http://localhost:3000/explore?left=%7B%22datasource%22%3A+%22ekyc-loki%22%2C+%22queries%22%3A+%5B%7B%22refId%22%3A+%22A%22%2C+%22datasource%22%3A+%7B%22type%22%3A+%22loki%22%2C+%22uid%22%3A+%22ekyc-loki%22%7D%2C+%22expr%22%3A+%22%7Bjob%3D%5C%22ekyc-api%5C%22%7D%7C~+%5C%22%28%3Fi%29step%5C%22%22%7D%5D%2C+%22range%22%3A+%7B%22from%22%3A+%22now-1h%22%2C+%22to%22%3A+%22now%22%7D%7D",
+          "targetBlank": true
+        }
+      ]
+    }
+  ],
+  "annotations": {
+    "list": [
+      {
+        "builtIn": 1,
+        "datasource": {
+          "type": "grafana",
+          "uid": "-- Grafana --"
+        },
+        "enable": true,
+        "hide": true,
+        "iconColor": "rgba(0, 211, 255, 1)",
+        "name": "Annotations & Alerts",
+        "type": "dashboard"
+      }
+    ]
+  }
+}

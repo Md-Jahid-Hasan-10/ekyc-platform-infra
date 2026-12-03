@@ -1,0 +1,274 @@
+{
+  "uid": "ekyc-the-audit-chain",
+  "title": "THE AUDIT CHAIN",
+  "description": "Is the audit trail intact? Audit events written per minute and the chain verification status. A broken chain must be visible here.",
+  "tags": [
+    "ekyc",
+    "audit",
+    "compliance"
+  ],
+  "editable": true,
+  "graphTooltip": 1,
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "30s",
+  "time": {
+    "from": "now-6h",
+    "to": "now"
+  },
+  "timepicker": {},
+  "timezone": "browser",
+  "links": [],
+  "panels": [
+    {
+      "id": 1,
+      "title": "Audit chain verified",
+      "type": "stat",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "ekyc-prometheus"
+      },
+      "gridPos": {
+        "h": 6,
+        "w": 6,
+        "x": 0,
+        "y": 0
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "ekyc-prometheus"
+          },
+          "editorMode": "code",
+          "expr": "ekyc:audit_chain_verified",
+          "legendFormat": "verified",
+          "range": true,
+          "refId": "A"
+        }
+      ],
+      "description": "1 means the audit hash chain verifies; 0 means it does NOT. This is the most important number on the platform. A broken chain means a row has been altered, or the hash chain implementation has a bug -- and either way the decision trail cannot be trusted.",
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "custom": {},
+          "decimals": 0,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "red",
+                "value": null
+              },
+              {
+                "color": "green",
+                "value": 1
+              }
+            ]
+          },
+          "color": {
+            "mode": "thresholds"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "area",
+        "textMode": "auto"
+      },
+      "links": [
+        {
+          "title": "AUDIT LOGS",
+          "url": "http://localhost:3000/explore?left=%7B%22datasource%22%3A+%22ekyc-loki%22%2C+%22queries%22%3A+%5B%7B%22refId%22%3A+%22A%22%2C+%22datasource%22%3A+%7B%22type%22%3A+%22loki%22%2C+%22uid%22%3A+%22ekyc-loki%22%7D%2C+%22expr%22%3A+%22%7Bjob%3D%5C%22ekyc-worker%5C%22%7D%7C~+%5C%22%28%3Fi%29audit%5C%22%22%7D%5D%2C+%22range%22%3A+%7B%22from%22%3A+%22now-1h%22%2C+%22to%22%3A+%22now%22%7D%7D",
+          "targetBlank": true
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "title": "Audit events written per minute",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "ekyc-prometheus"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 6,
+        "y": 0
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "ekyc-prometheus"
+          },
+          "editorMode": "code",
+          "expr": "ekyc:audit_events_written:rate5m",
+          "legendFormat": "{{tenant}}",
+          "range": true,
+          "refId": "A"
+        }
+      ],
+      "description": "Audit events written per second, per tenant. A drop to ZERO is the signal -- it means the audit trail stopped, which is worse than a slow one.",
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ops",
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 1,
+            "fillOpacity": 0,
+            "showPoints": "never",
+            "spanNulls": false,
+            "stacking": {
+              "mode": "normal"
+            },
+            "axisLabel": "",
+            "scaleDistribution": {
+              "type": "linear"
+            }
+          }
+        },
+        "overrides": []
+      },
+      "options": {},
+      "links": [
+        {
+          "title": "AUDIT LOGS",
+          "url": "http://localhost:3000/explore?left=%7B%22datasource%22%3A+%22ekyc-loki%22%2C+%22queries%22%3A+%5B%7B%22refId%22%3A+%22A%22%2C+%22datasource%22%3A+%7B%22type%22%3A+%22loki%22%2C+%22uid%22%3A+%22ekyc-loki%22%7D%2C+%22expr%22%3A+%22%7Bjob%3D%5C%22ekyc-worker%5C%22%7D%7C~+%5C%22%28%3Fi%29audit%5C%22%22%7D%5D%2C+%22range%22%3A+%7B%22from%22%3A+%22now-1h%22%2C+%22to%22%3A+%22now%22%7D%7D",
+          "targetBlank": true
+        }
+      ]
+    },
+    {
+      "id": 3,
+      "title": "Audit chain verification status",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "ekyc-prometheus"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 8
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "ekyc-prometheus"
+          },
+          "editorMode": "code",
+          "expr": "ekyc:audit_chain_verified",
+          "legendFormat": "verified",
+          "range": true,
+          "refId": "A"
+        }
+      ],
+      "description": "The verification result over time. It is a gauge of 1 or 0, so a single dip to 0 and back is visible -- and is exactly what an attacker would want you to miss.",
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 1,
+            "fillOpacity": 0,
+            "showPoints": "never",
+            "spanNulls": false,
+            "stacking": {
+              "mode": "none"
+            },
+            "axisLabel": "",
+            "scaleDistribution": {
+              "type": "linear"
+            }
+          },
+          "decimals": 0
+        },
+        "overrides": []
+      },
+      "options": {},
+      "links": [
+        {
+          "title": "AUDIT LOGS",
+          "url": "http://localhost:3000/explore?left=%7B%22datasource%22%3A+%22ekyc-loki%22%2C+%22queries%22%3A+%5B%7B%22refId%22%3A+%22A%22%2C+%22datasource%22%3A+%7B%22type%22%3A+%22loki%22%2C+%22uid%22%3A+%22ekyc-loki%22%7D%2C+%22expr%22%3A+%22%7Bjob%3D%5C%22ekyc-worker%5C%22%7D%7C~+%5C%22%28%3Fi%29audit%5C%22%22%7D%5D%2C+%22range%22%3A+%7B%22from%22%3A+%22now-1h%22%2C+%22to%22%3A+%22now%22%7D%7D",
+          "targetBlank": true
+        }
+      ]
+    },
+    {
+      "id": 4,
+      "title": "Audit log lines",
+      "type": "logs",
+      "datasource": {
+        "type": "loki",
+        "uid": "ekyc-loki"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 24,
+        "x": 0,
+        "y": 16
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "loki",
+            "uid": "ekyc-loki"
+          },
+          "editorMode": "code",
+          "expr": "{job=\"ekyc-worker\"}|~ \"(?i)audit\"",
+          "queryType": "range",
+          "refId": "A"
+        }
+      ],
+      "description": "The worker's audit log lines. Every audit write is logged with its correlation id, so a specific event can be traced from the dashboard to the row it produced.",
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "custom": {}
+        },
+        "overrides": []
+      },
+      "options": {
+        "showTime": true,
+        "wrapLogMessage": true,
+        "sortOrder": "Descending"
+      },
+      "links": [
+        {
+          "title": "OPEN IN EXPLORE",
+          "url": "http://localhost:3000/explore?left=%7B%22datasource%22%3A+%22ekyc-loki%22%2C+%22queries%22%3A+%5B%7B%22refId%22%3A+%22A%22%2C+%22datasource%22%3A+%7B%22type%22%3A+%22loki%22%2C+%22uid%22%3A+%22ekyc-loki%22%7D%2C+%22expr%22%3A+%22%7Bjob%3D%5C%22ekyc-worker%5C%22%7D%7C~+%5C%22%28%3Fi%29audit%5C%22%22%7D%5D%2C+%22range%22%3A+%7B%22from%22%3A+%22now-1h%22%2C+%22to%22%3A+%22now%22%7D%7D",
+          "targetBlank": true
+        }
+      ]
+    }
+  ],
+  "annotations": {
+    "list": [
+      {
+        "builtIn": 1,
+        "datasource": {
+          "type": "grafana",
+          "uid": "-- Grafana --"
+        },
+        "enable": true,
+        "hide": true,
+        "iconColor": "rgba(0, 211, 255, 1)",
+        "name": "Annotations & Alerts",
+        "type": "dashboard"
+      }
+    ]
+  }
+}

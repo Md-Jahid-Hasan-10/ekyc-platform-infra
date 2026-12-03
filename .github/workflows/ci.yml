@@ -1,0 +1,272 @@
+name: CI
+
+# The platform-infra repository holds the PROMISES this platform makes to
+# itself: the recording rules, the alerting rules, the dashboards, and the
+# datasource provisioning.
+#
+# None of it is code that runs in a test. It is configuration that is only
+# wrong when something else changes -- a metric is renamed in the API, a
+# datasource uid is typo'd, a recording rule is deleted and a dashboard still
+# reads it.
+#
+# And every one of those failures is SILENT. A dashboard whose query reads a
+# series nobody publishes shows "No data". A datasource uid that does not
+# exist shows "No data". An alerting rule that fires on nothing shows... no
+# alerts, which is exactly what a healthy system looks like.
+#
+# So this pipeline exists to make the silent failures loud.
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # The two deployables whose code publishes the metrics this repository's
+  # rules and dashboards read. They are separate repositories (the worker and
+  # the API each have their own CI), so the cross-repository contract has to
+  # be checked from somewhere that can see all three -- and that is here.
+  API_REPO: Md-Jahid-Hasan-10/ekyc-api
+  WORKER_REPO: Md-Jahid-Hasan-10/ekyc-worker
+
+jobs:
+  observability:
+    name: The observability contract
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Check out
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      # The check that every metric the recording rules read is actually
+      # published by one of the two deployables.
+      #
+      # This check has to see THREE repositories at once: the rules live here,
+      # and the code that publishes the metrics lives in ekyc-api and
+      # ekyc-worker. So the other two are checked out alongside this one.
+      #
+      # Without the other two checkouts the check is VACUOUS -- it would find
+      # no sources, publish nothing, and report every metric in the rules as
+      # missing. That would fail the build for the wrong reason, and the fix
+      # would be to make the check pass rather than to make the metrics real.
+      - name: Check out the API
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ env.API_REPO }}
+          path: ekyc-api
+
+      - name: Check out the worker
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ env.WORKER_REPO }}
+          path: ekyc-worker
+
+      - name: Every metric the rules read must be published
+        run: python3 scripts/check-rule-metrics.py
+
+      # The check that the dashboards agree with everything they depend on:
+      # the recording rules they read, the datasources they use, and the log
+      # links they carry.
+      #
+      # It also checks that the dashboards on disk are what the generator
+      # produces, so the generator cannot drift away from its output and
+      # leave a developer editing a file that gets overwritten.
+      - name: The dashboards must agree with the rules and the provisioning
+        run: python3 scripts/test_dashboards.py
+
+      # The Prometheus rules file is validated by PROMTOOL -- the tool
+      # Prometheus itself uses. A YAML file that is well-formed is not
+      # necessarily a valid rules file: promtool catches the things YAML
+      # cannot, like a recording rule whose expression does not parse and an
+      # alert with no annotations.
+      #
+      # The image is pinned to the same Prometheus version the docker-compose
+      # stack runs, so the check is against the version that will actually
+      # load the file.
+      - name: Validate the recording and alerting rules
+        run: |
+          docker run --rm \
+            -v "$PWD/prometheus/rules:/rules:ro" \
+            prom/prometheus:v2.53.0 \
+            promtool check rules /rules/platform.yml
+
+      # The Prometheus configuration itself, including the scrape config and
+      # the rule_files glob. A scrape config that points at a path that does
+      # not exist in the container produces a target that is DOWN forever,
+      # which reads as "the API is not running" rather than "the config is
+      # wrong".
+      - name: Validate the Prometheus configuration
+        run: |
+          docker run --rm \
+            -v "$PWD/prometheus:/etc/prometheus:ro" \
+            prom/prometheus:v2.53.0 \
+            promtool check config /etc/prometheus/prometheus.yml
+
+      # The dashboards are loaded into a real Grafana and asked whether they
+      # are valid. Grafana does not reject a malformed dashboard at load time
+      # -- it shows an error in the UI and carries on -- so a JSON file with a
+      # broken panel is a dashboard that fails in the browser and nowhere
+      # else.
+      #
+      # The dashboards are checked the way they are ACTUALLY loaded: by the
+      # provisioning provider, from the directory the compose file mounts.
+      # The dashboards are then fetched back out of Grafana and checked
+      # against what is on disk.
+      #
+      # The previous version of this step POSTed each file to
+      # /api/dashboards/db. That was wrong twice over:
+      #
+      #   * the anonymous role is a Viewer, so the POST answered 403 and the
+      #     step failed for a reason that has nothing to do with the
+      #     dashboards;
+      #   * it did not test the thing that actually matters -- that the
+      #     provider finds the files. The dashboards were mounted under
+      #     /var/lib/grafana, where the grafana-data volume SHADOWS them, so
+      #     Grafana provisioned NOTHING, logged "finished to provision
+      #     dashboards", and every dashboard URL 404'd. The provider is the
+      #     check that would have caught that.
+      - name: Start Grafana
+        run: |
+          # The Grafana database is removed first, so the check below cannot
+          # pass on state left by a previous run. A stale grafana-data
+          # volume masks a broken mount completely: the provider finds
+          # nothing, Grafana provisions nothing, and the search API still
+          # lists all eight dashboards because they were written to the
+          # database before the mount broke.
+          #
+          # Only Grafana's own volume is removed. "docker compose down -v"
+          # would take Postgres and Kafka's data with it, and this step does
+          # not need them.
+          #
+          # The volume's real name carries the compose project prefix, so it
+          # is not the bare "grafana-data" that "docker compose config
+          # --volumes" prints. It has to be read off the container, which
+          # means BEFORE the container is removed.
+          grafana_volume=$(docker inspect -f \
+            '{{range .Mounts}}{{if eq .Destination "/var/lib/grafana"}}{{.Name}}{{end}}{{end}}' \
+            ekyc-grafana 2>/dev/null || true)
+          docker compose rm -sf grafana
+          if [ -n "$grafana_volume" ]; then
+            docker volume rm "$grafana_volume" 2>/dev/null || true
+          fi
+          docker compose up -d grafana
+          for i in $(seq 1 30); do
+            if curl -s -o /dev/null -w "%{http_code}" http://localhost:3000/api/health \
+                | grep -q '^200$'; then
+              break
+            fi
+            sleep 2
+          done
+          curl -s -o /dev/null -w "%{http_code}" http://localhost:3000/api/health \
+            | grep -q '^200$' \
+            || { echo "Grafana never became healthy"; docker compose logs grafana | tail -30; exit 1; }
+
+      # Grafana's own provisioning log. "finished to provision dashboards"
+      # on its own is NOT evidence of anything -- it is printed when the
+      # provider finds no files at all, which is exactly what happened when
+      # the dashboards were shadowed by the volume. The search API below is
+      # the evidence.
+      - name: Every dashboard must be provisioned by Grafana
+        run: |
+          curl -s "http://localhost:3000/api/search?type=dash-db" -o /tmp/dashboards.json
+          python3 -c "
+          import json, pathlib, sys
+          provisioned = {d['uid'] for d in json.load(open('/tmp/dashboards.json'))}
+          print('provisioned:', ', '.join(sorted(provisioned)))
+          on_disk = set()
+          for path in sorted(pathlib.Path('grafana/dashboards').glob('*.json')):
+              on_disk.add(json.loads(path.read_text())['uid'])
+          missing = on_disk - provisioned
+          if missing:
+              print('Grafana did not provision:', ', '.join(sorted(missing)))
+              print('The provider found no files -- check the mount in docker-compose.yml.')
+              sys.exit(1)
+          print('every dashboard on disk is provisioned')
+          "
+
+      # The datasource provisioning, checked against what the dashboards
+      # actually reference. The dashboards use uids, and a uid that is not
+      # provisioned produces a panel that silently shows no data.
+      - name: Every datasource the dashboards use must be provisioned
+        run: |
+          status=$(curl -s -o /dev/null -w "%{http_code}" http://localhost:3000/api/datasources)
+          echo "datasources api: $status"
+          if [ "$status" != "200" ]; then
+            echo "the datasources were not provisioned"
+            docker compose logs grafana | tail -30
+            exit 1
+          fi
+          curl -s http://localhost:3000/api/datasources | python3 -c "
+          import json, sys
+          provisioned = {ds['uid'] for ds in json.load(sys.stdin)}
+          print('provisioned:', ', '.join(sorted(provisioned)))
+          missing = []
+          import pathlib
+          for path in sorted(pathlib.Path('grafana/dashboards').glob('*.json')):
+              d = json.loads(path.read_text())
+              for panel in d.get('panels', []):
+                  uid = panel.get('datasource', {}).get('uid')
+                  if uid and uid not in provisioned:
+                      missing.append((path.name, panel.get('title'), uid))
+          if missing:
+              for m in missing:
+                  print('MISSING:', m)
+              sys.exit(1)
+          print('every datasource the dashboards use is provisioned')
+          "
+
+      # The PromQL and the LogQL the panels actually carry, run against real
+      # servers.
+      #
+      # Everything above is static: it checks that the JSON is well-formed,
+      # that the uids exist, that the metric names are spelled the way the
+      # rules spell them. None of it asks whether the query PARSES.
+      #
+      # That gap was real. A single backslash in the DLT log pattern --
+      #   |~ "(?i)dead.?letter|\.dlt|dlt"
+      # -- is well-formed JSON, uses a datasource uid that is provisioned, and
+      # names a job the platform pushes. LogQL's regex engine is RE2 and
+      # rejects it with "invalid char escape". Six panels' log links opened
+      # an error page instead of the logs, and nothing noticed for as long as
+      # nobody followed a DLT link during an incident.
+      #
+      # Prometheus and Loki are both started here for exactly this step.
+      # The queries need no data present: a query that parses returns 200
+      # with an empty result, and a query that does not parse returns 400.
+      # The status code is the thing being tested.
+      - name: Start Prometheus and Loki
+        run: docker compose up -d prometheus loki
+
+      - name: Wait for Prometheus and Loki
+        run: |
+          for i in $(seq 1 30); do
+            if curl -sf -o /dev/null http://localhost:9090/-/healthy; then
+              break
+            fi
+            sleep 2
+          done
+          curl -sf -o /dev/null http://localhost:9090/-/healthy \
+            || { echo "Prometheus never became healthy"; exit 1; }
+          curl -sf -o /dev/null \
+            "http://localhost:3100/loki/api/v1/query?query=%7Bjob%3D%22x%22%7D" \
+            || { echo "Loki never started answering"; exit 1; }
+
+      - name: Every PromQL the dashboards carry must be accepted by Prometheus
+        run: ./scripts/check-prometheus-queries.sh
+
+      - name: Every LogQL the dashboards carry must be accepted by Loki
+        run: ./scripts/check-loki-queries.sh
+
+      - name: Print the container logs if anything went wrong
+        if: failure()
+        run: docker compose logs --tail 50

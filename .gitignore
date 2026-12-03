@@ -39,3 +39,9 @@ logs/
 # --- OS ---
 .DS_Store
 Thumbs.db
+
+# --- Python ---
+# The scripts/ directory holds the dashboard generator and the contract
+# checkers. Running them leaves a __pycache__ behind.
+__pycache__/
+*.py[cod]
