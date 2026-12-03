@@ -400,6 +400,67 @@ GRANT USAGE ON SCHEMA ocr TO ekyc_ocr_service;
 GRANT USAGE ON SCHEMA audit TO ekyc_ocr_service;
 
 -- ---------------------------------------------------------------------------
+-- ekyc_risk_service — the risk module's evaluator (worker task 9.4).
+--
+-- EVALUATING A CASE and OVERRIDING A HUMAN DECISION ABOUT IT ARE DIFFERENT
+-- POWERS. The `ekyc_risk_app` role reads the factor catalogue, the weights and
+-- the thresholds. The service role may additionally INSERT a result and INSERT
+-- an override.
+--
+-- A role that could do both on its own initiative could compute a score and then
+-- change it without anybody having decided anything — and the override record
+-- exists precisely so that a human decision is attributable, so a machine-written
+-- override stamped MAKER would be a lie.
+--
+-- ONE POOL, THREE SCHEMAS. The evaluation path writes to risk.risk_results AND to
+-- audit.audit_events, and those two writes must commit TOGETHER. A stored risk
+-- result with no audit event is a decision nobody can see was made, and an audit
+-- event for a result that does not exist is an event about nothing. Two
+-- DataSources would mean two connections and two commits, because Spring binds a
+-- transaction's connection by DataSource INSTANCE.
+--
+-- The third schema is ocr, and it is READ-ONLY, and the reason is scenario #15.
+-- The risk module must know whether a CRITICAL field was corrected, because a
+-- correction to a critical field is itself a risk signal. The flag lives in the
+-- OCR module's table (ocr.ocr_risk_flags), because only the OCR module knows
+-- which fields are CRITICAL. And the risk score is computed from the ORIGINAL
+-- read — never from the customer's corrected value, or a customer could edit
+-- their way out of a risk signal.
+--
+-- The table-level grants are in the worker's risk/V1__create_risk_tables.sql, in
+-- the audit schema's own migration (audit/V5), and in the ocr schema's own
+-- migration (ocr/V3), because a GRANT on a table that does not exist yet fails
+-- and the tables are created by the migrations, later, when the worker starts.
+--
+-- The role is narrow: USAGE on three schemas; SELECT and INSERT on the risk
+-- tables and on audit.audit_events; SELECT ONLY on ocr.ocr_risk_flags; and
+-- NOTHING else — no UPDATE, no DELETE, no DDL. The audit trail stays append-only,
+-- the versioned weights stay immutable, and the OCR flag stays append-only: a
+-- version is a promise about what was in force, and an editable row breaks that
+-- promise retroactively.
+-- ---------------------------------------------------------------------------
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'ekyc_risk_service') THEN
+    CREATE ROLE ekyc_risk_service LOGIN PASSWORD 'ekyc_local_dev'
+      NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS;
+  END IF;
+END $$;
+
+GRANT USAGE ON SCHEMA risk TO ekyc_risk_service;
+
+-- AND ON THE AUDIT SCHEMA — for the same reason the OCR correction service has
+-- it: the result and its audit event must commit together.
+GRANT USAGE ON SCHEMA audit TO ekyc_risk_service;
+
+-- AND ON THE OCR SCHEMA — to READ the HIGH RISK flag. Scenario #15: a
+-- correction to a CRITICAL field flags the case as HIGH RISK, and the risk
+-- module is the module that grades the case. The table-level grant is SELECT
+-- only, and lives in ocr/V3, because a GRANT on a table that does not exist yet
+-- fails and this script runs BEFORE Flyway creates it.
+GRANT USAGE ON SCHEMA ocr TO ekyc_risk_service;
+
+-- ---------------------------------------------------------------------------
 -- ekyc_audit_discovery — the tenant-discovery function's owner (task 5.10).
 --
 -- THE ONE ROLE IN THE PLATFORM WITH BYPASSRLS.
