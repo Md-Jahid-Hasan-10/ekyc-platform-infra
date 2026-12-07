@@ -622,6 +622,38 @@ GRANT USAGE ON SCHEMA audit TO ekyc_notification_service;
 -- The table-level grants are in the worker's
 -- webhook/V1__create_webhook_deliveries.sql, because a GRANT on a table that
 -- does not exist yet fails and this script runs BEFORE Flyway creates it.
+--
+-- ---------------------------------------------------------------------------
+-- AND THE API CREATES THIS ROLE TOO — BECAUSE THE API GRANTS TO IT.
+--
+-- The API owns the `shared` schema's DDL (decision D8), so the dead letter's
+-- TABLE grant lives in the API's own `shared/V6__grant_webhook_outbox.sql` —
+-- and that grant names THIS role. So the API's shared series depends on a role
+-- the API does not otherwise create.
+--
+-- WHICH MEANS THE API'S MIGRATIONS CREATE IT TOO, in their `db/migration/roles`
+-- location, which runs BEFORE every schema. And the API's test fixture
+-- `db/test-schema-init.sql` creates it as well, because it mirrors this script.
+--
+-- WHY, MEASURED: this script runs ONCE, on the first boot of an EMPTY data
+-- directory. A deployment whose database predates the role never runs this part
+-- of it again, so the role never appears — and the API's grant then fails with
+--
+--   ERROR:  role "ekyc_webhook_service" does not exist
+--
+-- Measured against a running deployment whose data directory predates the role:
+--
+--   SELECT rolname FROM pg_roles WHERE rolname LIKE 'ekyc_webhook%';
+--
+--   ekyc_webhook_app
+--
+-- — and the API's shared schema could not migrate at all. The same gap was in
+-- the API's test fixture, where it failed 75 integration tests.
+--
+-- THE ATTRIBUTES MUST AGREE EXACTLY across the three places: LOGIN (the worker
+-- connects as it), and NOT BYPASSRLS (every webhook table carries default-deny
+-- RLS with FORCE, and a LOGIN-capable role that bypasses it could read and write
+-- every tenant's deliveries directly).
 -- ---------------------------------------------------------------------------
 DO $$
 BEGIN

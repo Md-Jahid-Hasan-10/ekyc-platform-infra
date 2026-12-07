@@ -165,6 +165,10 @@ docker compose down -v
 The next `docker compose up -d` starts from an empty database and re-runs the schema migrations
 and the topic initialiser.
 
+**THIS IS A DEVELOPMENT RECOVERY, NOT A PRODUCTION ONE.** A real deployment's database holds
+the bank's customers' sessions, and `down -v` drops them. Anything that can be repaired without
+dropping the database **must** be, and the roles are the worked example — see below.
+
 ## Troubleshooting
 
 **Kafka never becomes a broker.** The container starts and then hangs on `TimeoutException`.
@@ -175,12 +179,55 @@ block are all required, and the controller must be on port 29093, not 9093.
 **The API cannot connect to Postgres.** The schemas do not exist yet. `init/` is mounted into
 Postgres's `docker-entrypoint-initdb.d`, and those scripts run **once**, on the first boot of an
 empty data directory. After changing them, `docker compose down -v` and `docker compose up -d`
-to re-apply them.
+to re-apply them — **on a development database only.**
+
+**`role "<name>" does not exist` when the API starts.** This is the one-shot `init/` trap, and
+it is the reason the API owns a `db/migration/roles` migration location.
+
+`init/` runs ONCE, on the first boot of an EMPTY data directory. A deployment whose database was
+created **before** a role was added here never runs that part of the script again — so the role
+never appears, and the API's migration that grants to it fails with:
+
+```
+ERROR:  role "ekyc_webhook_service" does not exist
+```
+
+The API's `db/migration/roles` location creates the cluster-wide roles the migrations depend
+on, and it runs **before every schema's migrations**, so a stale database repairs itself on the
+next start. `docker compose down -v` also works, and it is **not** what a production deployment
+should do — it drops the database.
+
+The roles that location owns are `ekyc_session_metrics`, `ekyc_session_sweeper` and
+`ekyc_webhook_service`, and they must agree with this directory's scripts **exactly**:
+
+| Role | Created by | Attributes |
+|---|---|---|
+| `ekyc_session_metrics` | `init/03-api-metrics-roles.sql` | NOLOGIN, BYPASSRLS |
+| `ekyc_session_sweeper` | `init/03-api-metrics-roles.sql` | NOLOGIN, BYPASSRLS |
+| `ekyc_webhook_service` | `init/02-worker-roles.sql` | LOGIN, NOBYPASSRLS |
+
+**A role that can LOG IN must NOT bypass RLS, and a role that bypasses RLS must NOT be able to
+LOG IN.** The platform holds exactly one of each shape.
 
 **Flyway checksum mismatch.** A migration was edited after it had already been applied, so the
 checksum of the file on disk no longer matches the one in `flyway_schema_history` and Flyway
-refuses to start. Restore the original file, or run `docker compose down -v` to drop the database
-and re-apply every migration from scratch.
+refuses to start.
+
+**The correction is FORWARD-ONLY: restore the original file, and put the change in a NEW
+migration.** Do not run `down -v` to fix this — it drops the database, and the applied SQL is
+not re-run by a repair, so the change you wanted never happens. Editing an applied migration
+breaks every deployment at once, and this repository has done it once already: the grant to
+`ekyc_webhook_service` was added to `shared/V1__create_outbox.sql`, which task 5.4 had already
+applied, and the deployed database then refused to start with
+
+```
+Migration checksum mismatch for migration version 1
+-> Applied to database : 100324723
+-> Resolved locally    : -1113809006
+```
+
+It was corrected by reverting V1 to its original bytes and adding
+`shared/V6__grant_webhook_outbox.sql`.
 
 ## Repository layout
 
