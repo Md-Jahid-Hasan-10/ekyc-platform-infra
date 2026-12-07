@@ -461,6 +461,53 @@ GRANT USAGE ON SCHEMA audit TO ekyc_risk_service;
 GRANT USAGE ON SCHEMA ocr TO ekyc_risk_service;
 
 -- ---------------------------------------------------------------------------
+-- ekyc_screening_service — the screening module's runner (worker task 9.5).
+--
+-- SCREENING A CUSTOMER and ADMINISTERING THE SCREENING TABLES ARE DIFFERENT
+-- POWERS. The `ekyc_screening_app` role owns the schema and administers its
+-- tables. The service role may INSERT a screening request and INSERT a screening
+-- match.
+--
+-- The reason a separate role exists is the same one it exists for in the risk
+-- module: a role that could do both on its own initiative could record a
+-- screening AND rewrite the record of it, and a screening result is a
+-- regulatory statement about a named person. A result that can be quietly
+-- altered is not a result.
+--
+-- ONE POOL, TWO SCHEMAS. The screening path writes to
+-- screening.screening_requests AND to audit.audit_events, and those two writes
+-- must commit TOGETHER. A stored screening with no audit event is a decision
+-- nobody can see was made — and for a SKIPPED screening, which is the row that
+-- records that a customer's name was never sent to a provider, an un-audited skip
+-- is a skip nobody can demonstrate happened. Two DataSources would mean two
+-- connections and two commits, because Spring binds a transaction's connection
+-- by DataSource INSTANCE.
+--
+-- The table-level grants are in the worker's screening/V1__create_screening_tables.sql
+-- and in the audit schema's own migration (audit/V6), because a GRANT on a table
+-- that does not exist yet fails and the tables are created by the migrations,
+-- later, when the worker starts.
+--
+-- The role is narrow: USAGE on two schemas; SELECT and INSERT on the screening
+-- tables and on audit.audit_events; and NOTHING else — no UPDATE, no DELETE, no
+-- DDL. The screening rows stay append-only, and the audit trail stays
+-- append-only.
+-- ---------------------------------------------------------------------------
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'ekyc_screening_service') THEN
+    CREATE ROLE ekyc_screening_service LOGIN PASSWORD 'ekyc_local_dev'
+      NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS;
+  END IF;
+END $$;
+
+GRANT USAGE ON SCHEMA screening TO ekyc_screening_service;
+
+-- AND ON THE AUDIT SCHEMA — for the same reason the risk service has it: the
+-- screening request and its audit event must commit together.
+GRANT USAGE ON SCHEMA audit TO ekyc_screening_service;
+
+-- ---------------------------------------------------------------------------
 -- ekyc_audit_discovery — the tenant-discovery function's owner (task 5.10).
 --
 -- THE ONE ROLE IN THE PLATFORM WITH BYPASSRLS.
