@@ -508,6 +508,183 @@ GRANT USAGE ON SCHEMA screening TO ekyc_screening_service;
 GRANT USAGE ON SCHEMA audit TO ekyc_screening_service;
 
 -- ---------------------------------------------------------------------------
+-- ekyc_notification_service — the notification module's runner (worker task 9.6).
+--
+-- NOTIFYING A CUSTOMER and ADMINISTERING THE NOTIFICATION TABLES ARE DIFFERENT
+-- POWERS. The `ekyc_notification_app` role owns the schema and administers its
+-- tables. The service role may INSERT a notification log row and READ the rows
+-- back — nothing more.
+--
+-- The reason a separate role exists is the same one it exists for in the
+-- screening module, and it is the sharpest version of it here. A notification
+-- log row is the PLATFORM'S RECORD THAT IT TOLD A CUSTOMER SOMETHING. A role
+-- that could rewrite that row could make the bank's evidence of its own
+-- communication say something else — and the bank's evidence is what the bank
+-- will produce to its regulator when a customer says they were never told.
+-- So the rows are APPEND-ONLY: SELECT and INSERT, never UPDATE, never DELETE.
+--
+-- ONE POOL, TWO SCHEMAS. The notification path writes to
+-- notification.notification_log AND to audit.audit_events, and those two writes
+-- must commit TOGETHER. A notification with no audit event is a message nobody
+-- can see was sent — and for a SKIPPED row, which is the record that a
+-- customer's KYC decision was deliberately NOT delivered, an un-audited skip is
+-- a skip nobody can demonstrate happened. Two DataSources would mean two
+-- connections and two commits, because Spring binds a transaction's connection
+-- by DataSource INSTANCE.
+--
+-- The table-level grants are in the worker's notification/V1__create_notification_log.sql
+-- and in the audit schema's own migration (audit/V7), because a GRANT on a table
+-- that does not exist yet fails and the tables are created by the migrations,
+-- later, when the worker starts.
+--
+-- AND WHAT THIS ROLE MAY NOT TOUCH. No USAGE on `session` — the customer's
+-- contact details are read through a PORT, never through a table. No USAGE on
+-- `client` — the bank's notification toggle is read through a PORT too. And no
+-- USAGE on `webhook` — the bank's own delivery path. D25 says the notification
+-- and webhook paths are INDEPENDENT: a role that could write to the webhook
+-- tables could suppress a bank's notification, and a bank that never learns it
+-- must send its own message to its own customer never sends it.
+--
+-- The role is narrow: USAGE on two schemas; SELECT and INSERT on the
+-- notification log and on audit.audit_events; and NOTHING else.
+-- ---------------------------------------------------------------------------
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'ekyc_notification_service') THEN
+    CREATE ROLE ekyc_notification_service LOGIN PASSWORD 'ekyc_local_dev'
+      NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS;
+  END IF;
+END $$;
+
+GRANT USAGE ON SCHEMA notification TO ekyc_notification_service;
+
+-- AND ON THE AUDIT SCHEMA — for the same reason the risk and screening services
+-- have it: the notification and its audit event must commit together.
+GRANT USAGE ON SCHEMA audit TO ekyc_notification_service;
+
+-- ---------------------------------------------------------------------------
+-- ekyc_webhook_service — the webhook module's runner (worker task 9.7).
+--
+-- DELIVERING A VERDICT TO THE BANK and ADMINISTERING THE DELIVERY TABLES ARE
+-- DIFFERENT POWERS. The `ekyc_webhook_app` role owns the schema and administers
+-- its tables. The service role may write a delivery, record its attempts, and
+-- UPDATE a delivery's progress — nothing more.
+--
+-- WHY IT NEEDS UPDATE, WHEN EVERY OTHER SERVICE ROLE IN THE WORKER DOES NOT.
+--
+-- This is the one service role that may UPDATE its own tables, and the reason
+-- is the retry schedule. A delivery's status, attempt count and next attempt
+-- time all CHANGE as the delivery progresses: PENDING with three attempts so
+-- far, then FAILED. Those are UPDATEs. There is no way to run a retry schedule
+-- that only ever appends — the attempt count would have to be derived by
+-- counting rows, and the next attempt time would have nowhere to live.
+--
+-- The failure it prevents is specific. A delivery that could never be marked
+-- DELIVERED would retry five times at a bank that had ALREADY ACCEPTED the
+-- first attempt — and a bank that receives the same verdict five times acts on
+-- it five times. A bank that acts on both sends its customer two rejection
+-- notices for one decision, and this role is what stops the second one.
+--
+-- NO DELETE, ON EITHER TABLE. A delivery is the PLATFORM'S RECORD OF WHAT IT
+-- TOLD THE BANK, and an attempt is a record of what happened at a moment in
+-- time. A record that can be quietly altered or removed is not a record, and
+-- the bank's evidence of what it was told must not be erasable by the platform.
+--
+-- AND NO USAGE ON `client`. The bank's webhook endpoint configuration lives in
+-- the API's `client` schema, and the worker reads it through a PORT rather than
+-- through a table — the same seam the notification module uses for the
+-- customer's contact details and the bank's notification toggles.
+--
+-- AND ON `shared` — FOR THE DEAD LETTER, AND THE REASON IS ATOMICITY.
+--
+-- MASTER.md task 9.7: "RETRY SCHEDULE: 1m, 5m, 30m, 2h, 12h — five attempts,
+-- then the delivery is marked FAILED and the payload goes to the DLT". The
+-- payload must SURVIVE the failure, and it must survive it TOGETHER with the
+-- FAILED mark: a delivery marked FAILED whose payload was never parked is a
+-- payload that is gone — the bank never received the verdict, the platform
+-- cannot replay it, and the FAILED row is all that is left to say so.
+--
+-- So the dead letter is written to `shared.outbox` in the SAME TRANSACTION as
+-- the FAILED update. One transaction, one connection, one commit — and a
+-- transaction's connection is bound by DataSource INSTANCE, so the webhook
+-- service's pool must span BOTH schemas. The table-level grant on
+-- shared.outbox is the API's (`shared`'s DDL is the API's, decision D8), and
+-- `ekyc_shared_app` already holds INSERT and SELECT on it — so the webhook
+-- service is given the SAME rights on `shared` that `ekyc_shared_app` has.
+--
+-- This is the same deliberate exception as `ekyc_audit_consumer` and
+-- `ekyc_notification_service`: a role spanning two schemas whose writes must
+-- commit together. The powers are the minimum the pairing requires — INSERT on
+-- the outbox and nothing else on `shared`. No UPDATE, no DELETE: the worker
+-- does not own `shared`, and a role that could update an outbox row could mark
+-- an event published without it ever having been published.
+--
+-- The table-level grants are in the worker's
+-- webhook/V1__create_webhook_deliveries.sql, because a GRANT on a table that
+-- does not exist yet fails and this script runs BEFORE Flyway creates it.
+-- ---------------------------------------------------------------------------
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'ekyc_webhook_service') THEN
+    CREATE ROLE ekyc_webhook_service LOGIN PASSWORD 'ekyc_local_dev'
+      NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS;
+  END IF;
+END $$;
+
+GRANT USAGE ON SCHEMA webhook TO ekyc_webhook_service;
+
+-- FOR THE DEAD LETTER. See the comment above.
+GRANT USAGE ON SCHEMA shared TO ekyc_webhook_service;
+
+-- ---------------------------------------------------------------------------
+-- ekyc_webhook_discovery — the retry job's tenant discovery (worker task 9.7).
+--
+-- IT IS NOLOGIN. That is the load-bearing part.
+--
+-- Every webhook table has default-deny RLS with FORCE, and the policy is
+--
+--   client_id = NULLIF(current_setting('app.client_id', true), '')::uuid
+--
+-- So the retry job's "which deliveries are due?" query, run with no tenant
+-- context, returns ZERO ROWS — not an error, zero rows. The job would report
+-- "nothing is due", every time, forever, and the deliveries would sit PENDING
+-- until a human noticed. **A silent failure that looks exactly like a quiet
+-- system.**
+--
+-- The fix is the pattern the platform already uses for the audit retention job
+-- (task 5.10): a dedicated role that is NOLOGIN and BYPASSRLS, owning a
+-- SECURITY DEFINER function that returns ONLY the distinct tenant ids.
+--
+-- NOLOGIN means the role CANNOT BE CONNECTED TO. It holds BYPASSRLS, but that
+-- privilege is usable only through the function it owns — a capability, not an
+-- account. The job's own role still cannot read a single row; the function gives
+-- it a tenant LIST, and the job then reads each tenant's due deliveries under
+-- that tenant's own context, through the ordinary policy.
+--
+-- WHY NOT BYPASSRLS ON THE JOB'S OWN ROLE. The webhook service role delivers
+-- verdicts to banks. A role that could read every tenant's webhook payloads
+-- would be a cross-tenant leak in the delivery path — and the payloads are
+-- bank-verdict records, which are exactly the kind of thing two banks must never
+-- see of each other.
+--
+-- WHY NOT A SECURITY DEFINER FUNCTION OWNED BY THE SCHEMA OWNER. FORCE ROW
+-- LEVEL SECURITY applies to the OWNER too, so the function would be blocked
+-- exactly like the caller. The function needs an owner that bypasses the policy
+-- and cannot log in.
+--
+-- NOTE FOR THE VERIFICATION BLOCKS: this role is the ONE exception to "every
+-- role is NOSUPERUSER NOBYPASSRLS", and it must be checked SEPARATELY rather
+-- than folded into that check — otherwise the exception is invisible and someone
+-- "fixes" it by removing BYPASSRLS, and the retry job goes silently blind.
+-- ---------------------------------------------------------------------------
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'ekyc_webhook_discovery') THEN
+    CREATE ROLE ekyc_webhook_discovery NOLOGIN BYPASSRLS;
+  END IF;
+END $$;
+
+-- ---------------------------------------------------------------------------
 -- ekyc_audit_discovery — the tenant-discovery function's owner (task 5.10).
 --
 -- THE ONE ROLE IN THE PLATFORM WITH BYPASSRLS.
