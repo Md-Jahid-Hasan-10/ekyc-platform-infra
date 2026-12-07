@@ -4,6 +4,41 @@
 --  THE API'S METRICS-DISCOVERY ROLE — task 9.13b.
 --
 --  -------------------------------------------------------------------
+--  AND THE API'S MIGRATIONS CREATE THESE ROLES TOO
+--
+--  The API owns a migration location, `db/migration/roles`, that creates
+--  `ekyc_session_metrics` and `ekyc_session_sweeper` if they are missing
+--  — and it runs that location BEFORE every other migration, because
+--  two of the session migrations own SECURITY DEFINER functions to these
+--  roles and refuse to run without them.
+--
+--  WHY THAT IS NOT REDUNDANT. This file runs ONCE, on the first boot of
+--  an EMPTY data directory. A deployment whose database was created
+--  BEFORE a role was added here will never run that part of this script
+--  again — so the role never appears, and the migration fails with:
+--
+--    ERROR:  role "ekyc_session_sweeper" does not exist
+--
+--  Measured, not assumed: a database built from this file as it stood
+--  before the sweeper was added has `ekyc_session_metrics` and not
+--  `ekyc_session_sweeper`, and V20 applied to it verbatim fails exactly
+--  that way. The deployment cannot be fixed by `docker compose down -v` —
+--  that drops the database, and a real deployment's database holds the
+--  bank's customers' sessions.
+--
+--  SO THE TWO MUST AGREE, AND THEY DO: the migration creates the roles
+--  with the SAME attributes as below, and both this file's guard and the
+--  migrations' own guards then assert the properties on whatever exists.
+--  If they ever disagree, the guard refuses — which is the point of a
+--  guard.
+--
+--  **THIS FILE IS STILL THE RIGHT PLACE FOR THE ROLES.** A database
+--  should never need a migration to become correct: this script is what
+--  the database is BUILT with, and the migration is what repairs a
+--  database that was built before the role existed. The migration is the
+--  safety net, not the mechanism.
+--
+--  -------------------------------------------------------------------
 --  WHY THIS FILE EXISTS AND WHY IT IS SEPARATE FROM 02-worker-roles.sql
 --
 --  Task 9.13 asks for dashboards that answer operational questions, and
