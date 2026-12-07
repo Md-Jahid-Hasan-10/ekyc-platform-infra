@@ -546,6 +546,56 @@ GRANT USAGE ON SCHEMA audit TO ekyc_risk_projection;
 GRANT USAGE ON SCHEMA workflow TO ekyc_risk_projection;
 
 -- ---------------------------------------------------------------------------
+-- ekyc_face_service — the face module's runner (worker task 10.3).
+--
+-- ASSESSING A CUSTOMER'S BIOMETRICS and ADMINISTERING THE BIOMETRIC TABLES ARE
+-- DIFFERENT POWERS. The `ekyc_face_app` role owns the schema and administers its
+-- tables. The service role may INSERT a liveness result and INSERT a face-match
+-- result — and READ them back.
+--
+-- The reason a separate role exists is the same one it exists for in the
+-- screening module, and here it is sharper: a screening result is a regulatory
+-- statement about a named person's NAME, and a liveness or face-match result is
+-- a regulatory statement about a named person's FACE. A role that could rewrite
+-- a biometric result could make the bank's evidence of its own identity
+-- verification say something else. A biometric result that can be quietly
+-- altered is not a result.
+--
+-- So the rows are APPEND-ONLY: SELECT and INSERT, never UPDATE, never DELETE.
+--
+-- ONE POOL, TWO SCHEMAS. The face path writes to face.liveness_results and
+-- face.face_match_results AND to audit.audit_events, and those two writes must
+-- commit TOGETHER. A stored liveness verdict with no audit event is a verdict
+-- nobody can show was made — and the bank needs to be able to demonstrate to its
+-- regulator that a customer's presence was verified, by which provider, on which
+-- model, and when. Two DataSources would mean two connections and two commits,
+-- because Spring binds a transaction's connection by DataSource INSTANCE.
+--
+-- The table-level grants are in the worker's face/V1__create_face_tables.sql
+-- and in the audit schema's own migration (audit/V9), because a GRANT on a table
+-- that does not exist yet fails and the tables are created by the migrations,
+-- later, when the worker starts.
+--
+-- The role is narrow: USAGE on two schemas; SELECT and INSERT on the face
+-- tables and on audit.audit_events; and NOTHING else — no UPDATE, no DELETE, no
+-- DDL.
+-- ---------------------------------------------------------------------------
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'ekyc_face_service') THEN
+    CREATE ROLE ekyc_face_service LOGIN PASSWORD 'ekyc_local_dev'
+      NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS;
+  END IF;
+END $$;
+
+GRANT USAGE ON SCHEMA face TO ekyc_face_service;
+
+-- AND ON THE AUDIT SCHEMA — for the same reason the risk and screening services
+-- have it: the face result and its audit event must commit together.
+GRANT USAGE ON SCHEMA audit TO ekyc_face_service;
+
+
+-- ---------------------------------------------------------------------------
 -- ekyc_screening_service — the screening module's runner (worker task 9.5).
 --
 -- SCREENING A CUSTOMER and ADMINISTERING THE SCREENING TABLES ARE DIFFERENT
