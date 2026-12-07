@@ -86,6 +86,44 @@
 --  That is why the verification block below names this role explicitly.
 -- =====================================================================
 
+-- ---------------------------------------------------------------------------
+-- `ekyc_session_sweeper` — the SECOND BYPASSRLS role, and the one that WRITES.
+--
+-- Task 9.15 needs the platform to mark expired sessions ABANDONED. That is a
+-- cross-tenant WRITE, and the API's own session role cannot perform it: the
+-- table carries FORCE ROW LEVEL SECURITY and `ekyc_session_app` is
+-- NOBYPASSRLS, so an unscoped UPDATE matches ZERO ROWS and writes nothing,
+-- silently. The sweep would report "swept 0 sessions" forever.
+--
+-- So it needs a role like the one above -- NOLOGIN, BYPASSRLS, reachable only
+-- through a function it owns -- and it is a SEPARATE role rather than a wider
+-- `ekyc_session_metrics`, for two reasons that are both load-bearing:
+--
+--   1. `ekyc_session_metrics` is documented as a READ-ONLY discovery role --
+--      "COUNTS, not rows and not identifiers". Its whole safety argument is
+--      that it can do nothing but count. Giving it UPDATE would change the
+--      character of the role, and the argument would have to be rewritten.
+--
+--   2. The migration `V14__create_session_metrics_function.sql` asserts that
+--      the metrics role "must own exactly one function". That is a migration
+--      that has ALREADY BEEN APPLIED, and an applied migration's checksum
+--      cannot change without Flyway refusing to run. So the assertion cannot
+--      be edited -- the correction has to be forward-only, in a new migration
+--      with a new role and a new guard.
+--
+-- `V20__create_abandonment_sweep_function.sql` therefore owns this role and
+-- asserts its own guard: NOLOGIN, BYPASSRLS, exactly SELECT and UPDATE on
+-- `session.kyc_sessions`, nothing anywhere else, and exactly one owned
+-- function.
+-- ---------------------------------------------------------------------------
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'ekyc_session_sweeper') THEN
+    CREATE ROLE ekyc_session_sweeper NOLOGIN
+      NOSUPERUSER NOCREATEDB NOCREATEROLE BYPASSRLS;
+  END IF;
+END $$;
+
 DO $$
 BEGIN
   IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'ekyc_session_metrics') THEN
@@ -105,6 +143,13 @@ END $$;
 -- This is the exact failure the audit discovery role hit, and the exact fix.
 GRANT USAGE ON SCHEMA session TO ekyc_session_metrics;
 
+-- USAGE on the session schema is granted to the sweeper for the same reason --
+-- a SECURITY DEFINER function's body executes with its OWNER's privileges, so
+-- the body has to be able to resolve `session.kyc_sessions` against the
+-- `session` schema. Without it the function fails at runtime with
+-- "permission denied for schema session" -- for EVERY caller.
+GRANT USAGE ON SCHEMA session TO ekyc_session_sweeper;
+
 -- ---------------------------------------------------------------------------
 -- Verify. Do not report success without re-reading the database — a script
 -- that says "created the role" while the database has no such role is worse
@@ -115,6 +160,9 @@ DECLARE
   metrics_bypassrls boolean;
   metrics_superuser boolean;
   metrics_canlogin boolean;
+  sweeper_bypassrls boolean;
+  sweeper_superuser boolean;
+  sweeper_canlogin boolean;
 BEGIN
   IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'ekyc_session_metrics') THEN
     RAISE EXCEPTION 'ekyc_session_metrics is missing after init';
@@ -152,6 +200,41 @@ BEGIN
       'tenant''s session rows directly, and the function''s narrowness would be a '
       'promise rather than a fact';
   END IF;
+
+  -- -------------------------------------------------------------------
+  -- The sweeper's own properties. Same three questions, asked of the
+  -- second BYPASSRLS role, because it is a second way to reach session rows
+  -- and its narrowness has to be a fact too.
+  -- -------------------------------------------------------------------
+  SELECT rolbypassrls, rolsuper, rolcanlogin
+    INTO sweeper_bypassrls, sweeper_superuser, sweeper_canlogin
+    FROM pg_roles
+   WHERE rolname = 'ekyc_session_sweeper';
+
+  IF NOT sweeper_bypassrls THEN
+    RAISE EXCEPTION
+      'ekyc_session_sweeper MUST have BYPASSRLS — it exists solely to own the '
+      'abandonment-sweep function, which has to reach expired sessions across '
+      'every tenant';
+  END IF;
+
+  IF sweeper_superuser THEN
+    RAISE EXCEPTION
+      'ekyc_session_sweeper must NOT be a superuser — BYPASSRLS on one table is '
+      'the whole of the power it needs, and a superuser would defeat the point of '
+      'a narrow exception';
+  END IF;
+
+  -- The NOLOGIN part. This role holds UPDATE, which is stronger than the
+  -- metrics role's SELECT -- so the fact that it CANNOT BE CONNECTED TO is
+  -- even more load-bearing here, not less.
+  IF sweeper_canlogin THEN
+    RAISE EXCEPTION
+      'ekyc_session_sweeper must be NOLOGIN — it exists only to own the '
+      'abandonment-sweep function. A LOGIN-capable BYPASSRLS role could mark any '
+      'session in the platform ABANDONED, and the function''s narrowness would be '
+      'a promise rather than a fact';
+  END IF;
 END $$;
 
 SELECT rolname,
@@ -159,4 +242,5 @@ SELECT rolname,
        rolbypassrls AS bypassrls,
        rolcanlogin AS can_login
   FROM pg_roles
- WHERE rolname = 'ekyc_session_metrics';
+ WHERE rolname IN ('ekyc_session_metrics', 'ekyc_session_sweeper')
+ ORDER BY rolname;
