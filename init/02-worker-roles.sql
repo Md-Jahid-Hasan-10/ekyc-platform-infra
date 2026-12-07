@@ -461,6 +461,91 @@ GRANT USAGE ON SCHEMA audit TO ekyc_risk_service;
 GRANT USAGE ON SCHEMA ocr TO ekyc_risk_service;
 
 -- ---------------------------------------------------------------------------
+-- ekyc_risk_projection — the RISK-GRADE WRITER (worker task 9.4's write-back;
+-- scenarios #8 and #15).
+--
+-- ITS ONE JOB. The risk module computes a score and a grade and writes them to
+-- risk.risk_results. The CASE the reviewer sees lives in
+-- workflow.kyc_applications, which carries risk_grade and risk_score columns —
+-- and those columns were only ever set at INSERT, by the API, so the grade the
+-- risk engine computed never reached the case. Measured by grep over the
+-- worker's production code: `risk_grade` appears nowhere in it.
+--
+-- WHY A SEPARATE ROLE AND NOT A WIDER `ekyc_risk_service`.
+--
+-- The risk service's role holds NO privilege on `workflow` at all, and widening it
+-- would give the module that COMPUTES a grade the ability to DECIDE what the case
+-- says about it.
+--
+-- And the write it needs is NOT a table-level UPDATE. A whole-row UPDATE on
+-- workflow.kyc_applications would let the worker change `status` — and `status` is
+-- the workflow's authority. A worker that can move a case from PENDING_MAKER to
+-- APPROVED is not a worker writing a risk grade. So this role holds a
+-- COLUMN-SCOPED UPDATE on exactly two columns, and NOTHING else on that table.
+--
+-- ONE POOL, THREE SCHEMAS. The evaluation writes to risk.risk_results, to
+-- audit.audit_events and to workflow.kyc_applications, and those three writes must
+-- commit TOGETHER. Two DataSources would mean two connections and two commits,
+-- because Spring binds a transaction's connection by DataSource INSTANCE — and a
+-- split write-back is a DUAL WRITE:
+--
+--   * the evaluation commits and the grade does not -> the case carries no risk
+--     grade and looks unscored;
+--   * the grade commits and the evaluation does not -> the case carries a grade
+--     that NO risk result supports. A case with an unsupported HIGH grade forces
+--     a review for no reason, and a case with an unsupported LOW grade
+--     auto-rejects a customer the engine never looked at.
+--
+-- WHY THE ROLE IS LOGIN AND NOT BYPASSRLS. It is an ordinary application role
+-- the worker connects as. A BYPASSRLS version could write any tenant's risk grade
+-- with no tenant context at all — and because it is LOGIN-capable, that privilege
+-- would be reachable by anyone holding the credential. The platform's rule holds:
+-- a role that can LOG IN must NOT bypass RLS.
+--
+-- The role is ALSO created by the API's db/migration/roles location, because a role
+-- is a cluster-wide object and this init script runs ONCE, on the first boot of an
+-- EMPTY data directory. A deployment whose database predates the role never runs
+-- this part of the script again. The two must AGREE, and the migration's guard
+-- asserts the properties on whatever exists.
+--
+-- The table-level grants are NOT here — a GRANT on a table that does not exist yet
+-- FAILS, and this script runs BEFORE Flyway creates the tables. They live in the
+-- worker's risk/V2__grant_risk_projection.sql, in audit/V8, and in the API's
+-- workflow/V12__grant_risk_projection.sql — because that is the migration that
+-- owns workflow.kyc_applications.
+-- ---------------------------------------------------------------------------
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'ekyc_risk_projection') THEN
+    CREATE ROLE ekyc_risk_projection LOGIN PASSWORD 'ekyc_local_dev'
+      NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS;
+  END IF;
+END $$;
+
+GRANT USAGE ON SCHEMA risk TO ekyc_risk_projection;
+
+-- AND ON THE AUDIT SCHEMA — the evaluation and its audit event commit together.
+GRANT USAGE ON SCHEMA audit TO ekyc_risk_projection;
+
+-- AND ON THE WORKFLOW SCHEMA — so the role can resolve
+-- `workflow.kyc_applications` by name at all. The column-scoped UPDATE on it is
+-- granted by the API's workflow/V12, which owns the table.
+--
+-- **AND THAT GRANT INCLUDES A SELECT, WHICH IS NOT OPTIONAL.** Postgres requires
+-- SELECT on a table to UPDATE it — an UPDATE reads the row it changes — so the
+-- role holds `SELECT` on `kyc_applications` beside the column-scoped
+-- `UPDATE (risk_grade, risk_score)`. Measured on postgres:16-alpine: with the
+-- column grant and no SELECT, the UPDATE fails with "permission denied for
+-- table kyc_applications".
+--
+-- That SELECT is TENANT-SCOPED, because the table has Row Level Security
+-- ENABLED and FORCED: with no tenant context it reads ZERO rows, and with a
+-- foreign tenant's context it reads ZERO rows. So the role can read its OWN
+-- tenant's cases — which it must be able to do to write their grades — and
+-- nobody else's.
+GRANT USAGE ON SCHEMA workflow TO ekyc_risk_projection;
+
+-- ---------------------------------------------------------------------------
 -- ekyc_screening_service — the screening module's runner (worker task 9.5).
 --
 -- SCREENING A CUSTOMER and ADMINISTERING THE SCREENING TABLES ARE DIFFERENT
