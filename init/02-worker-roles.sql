@@ -508,6 +508,61 @@ GRANT USAGE ON SCHEMA screening TO ekyc_screening_service;
 GRANT USAGE ON SCHEMA audit TO ekyc_screening_service;
 
 -- ---------------------------------------------------------------------------
+-- ekyc_notification_service — the notification module's runner (worker task 9.6).
+--
+-- NOTIFYING A CUSTOMER and ADMINISTERING THE NOTIFICATION TABLES ARE DIFFERENT
+-- POWERS. The `ekyc_notification_app` role owns the schema and administers its
+-- tables. The service role may INSERT a notification log row and READ the rows
+-- back — nothing more.
+--
+-- The reason a separate role exists is the same one it exists for in the
+-- screening module, and it is the sharpest version of it here. A notification
+-- log row is the PLATFORM'S RECORD THAT IT TOLD A CUSTOMER SOMETHING. A role
+-- that could rewrite that row could make the bank's evidence of its own
+-- communication say something else — and the bank's evidence is what the bank
+-- will produce to its regulator when a customer says they were never told.
+-- So the rows are APPEND-ONLY: SELECT and INSERT, never UPDATE, never DELETE.
+--
+-- ONE POOL, TWO SCHEMAS. The notification path writes to
+-- notification.notification_log AND to audit.audit_events, and those two writes
+-- must commit TOGETHER. A notification with no audit event is a message nobody
+-- can see was sent — and for a SKIPPED row, which is the record that a
+-- customer's KYC decision was deliberately NOT delivered, an un-audited skip is
+-- a skip nobody can demonstrate happened. Two DataSources would mean two
+-- connections and two commits, because Spring binds a transaction's connection
+-- by DataSource INSTANCE.
+--
+-- The table-level grants are in the worker's notification/V1__create_notification_log.sql
+-- and in the audit schema's own migration (audit/V7), because a GRANT on a table
+-- that does not exist yet fails and the tables are created by the migrations,
+-- later, when the worker starts.
+--
+-- AND WHAT THIS ROLE MAY NOT TOUCH. No USAGE on `session` — the customer's
+-- contact details are read through a PORT, never through a table. No USAGE on
+-- `client` — the bank's notification toggle is read through a PORT too. And no
+-- USAGE on `webhook` — the bank's own delivery path. D25 says the notification
+-- and webhook paths are INDEPENDENT: a role that could write to the webhook
+-- tables could suppress a bank's notification, and a bank that never learns it
+-- must send its own message to its own customer never sends it.
+--
+-- The role is narrow: USAGE on two schemas; SELECT and INSERT on the
+-- notification log and on audit.audit_events; and NOTHING else.
+-- ---------------------------------------------------------------------------
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'ekyc_notification_service') THEN
+    CREATE ROLE ekyc_notification_service LOGIN PASSWORD 'ekyc_local_dev'
+      NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS;
+  END IF;
+END $$;
+
+GRANT USAGE ON SCHEMA notification TO ekyc_notification_service;
+
+-- AND ON THE AUDIT SCHEMA — for the same reason the risk and screening services
+-- have it: the notification and its audit event must commit together.
+GRANT USAGE ON SCHEMA audit TO ekyc_notification_service;
+
+-- ---------------------------------------------------------------------------
 -- ekyc_audit_discovery — the tenant-discovery function's owner (task 5.10).
 --
 -- THE ONE ROLE IN THE PLATFORM WITH BYPASSRLS.
