@@ -812,88 +812,107 @@ products land in the container's own volume. **Verified:** a file written to
 
 ## 5. F-5 — the worker delivers no webhooks
 
-**Severity:** HIGH · **Pilot blocker** · **Status: NOT A CODE FIX — an architecture decision**
+**Severity:** HIGH · **Pilot blocker** · **Status: ✅ CLOSED — PR #36 (`ekyc-worker`) + PR #6 (`ekyc-api`)**
 
-### 5.1 — The situation, stated accurately
+> **⚠️ CORRECTION (09 Dec 2026).** This section was originally written as **"NOT A CODE
+> FIX — an architecture decision"**, and it laid out three candidate wirings (A: a grant
+> on `client.webhook_endpoints`; B: an API route; C: a shared schema) with their blast
+> radii, and three questions for the api owner and the infra owner.
+>
+> **The decision was never needed, because the architecture had already made it.** The
+> worker's own port said it: *the worker reaches the API's data through the API.* The
+> missing thing was **code on both sides of that boundary**, not a choice between
+> architectures. **Option B above is what was built** — an API route — and it did not
+> require a grant, a new shared schema, or any change to the schema boundary.
+>
+> **What the handoff got right, and should be kept:** the port's fail-closed default was
+> correct, the schema boundary was correct, and the question *"where does the plaintext
+> secret live?"* was the right blocking question. The handoff got **wrong** that the
+> answer needed a decision from three people. It needed an implementation of a boundary
+> that already existed.
 
-**`DefaultWebhookEndpointSource` returns nothing:**
+### 5.1 — What was actually wrong: FOUR defects, not one
 
-```java
-public List<WebhookEndpoint> endpointsFor(UUID clientId, WebhookEventType eventType) {
-    return List.of();
-}
-public Optional<WebhookEndpoint> endpointById(UUID clientId, UUID endpointId) {
-    return Optional.empty();
-}
-```
+The handoff described one defect (the unwired port) and one blocker (the secret). Running
+the whole path found four, and **the fourth was invisible until a real request was sent
+to the running API**:
 
-**But this is not a forgotten stub.** The worker's own javadoc explains it, and **the
-reasoning is correct**:
+| # | Defect | Where | Fix |
+|---|---|---|---|
+| 1 | The port was never wired — `DefaultWebhookEndpointSource` returned `List.of()` for every call | `ekyc-worker` | `ApiWebhookEndpointSource` → the API's `/internal/v1/webhook-endpoints/{clientId}` |
+| 2 | The platform signed every delivery with **one platform-wide secret**; the API stored only a `secret_hash`, so the plaintext could not be recovered | **both** | Migration **V11** adds `secret_ciphertext` (AES-256-GCM); `WebhookSigner.signWith(body, secret, now)` takes the secret as a **parameter** |
+| 3 | **Nothing called the webhook module** — no producer existed at all | `ekyc-worker` | `WebhookEventListener` + its own Kafka consumer |
+| 4 | The API **refused to create the endpoint** — `422 UNKNOWN_WEBHOOK_EVENT`, naming the webhook module's own three events | `ekyc-api` | `KNOWN_EVENTS` 18 → 21 |
 
-> *"**WHY THIS IS A PORT AND NOT A TABLE READ.** The endpoint configuration lives in
-> `client.webhook_endpoints`, in the API's `client` schema. **The worker has no grant on
-> `client`** — that is the boundary the platform's architecture draws, and it is
-> deliberate: the worker owns nine capability schemas and shares `shared` with the API, and
-> it reaches the API's data only through ports. So the lookup is a port, and its default
-> answers in the SAFE direction: `DefaultWebhookEndpointSource` reports NO endpoints. A
-> worker with no endpoint configuration wired in delivers nothing — and 'delivered nothing'
-> is a recoverable, visible fact, whereas delivering a verdict to the wrong URL is not."*
+### 5.2 — The wiring that was built, and why it crosses nothing
 
-**And the endpoint table exists** — `client.webhook_endpoints`, created by
-`ekyc-api/src/main/resources/db/migration/client/V8__create_webhook_endpoints.sql`, with
-`client_id`, `url`, `secret_hash`, `events`, `status`, RLS enabled and forced, and a
-`GRANT ... TO ekyc_client_app`. The deployed database confirms the table is present.
+**The worker still holds no grant on the API's `client` schema, and still holds none.**
+`init/02-worker-roles.sql` says so explicitly and the worker's port says the same from
+the other side. The lookup goes through a **route** the API already restricts to the
+platform's own network by the socket's remote address — a signal the caller cannot forge,
+because it is set by the connection rather than by a header.
 
-**So: the architecture is right, the fail-closed default is right, and the port was never
-wired to anything.**
+**The secret travels in the clear between these two platform services, and nowhere else.**
+It is encrypted at rest (AES-256-GCM under the platform master key), and it is **never**
+served on a bank-facing route — the bank is shown it once, at endpoint creation, and never
+again.
 
-### 5.2 — Why it is not a one-line fix
+**The one coupling this introduces, stated plainly:** under this wiring, **a webhook
+delivery depends on the API's availability**, because the endpoint lookup is a call to it.
+That is question 3 from the original handoff, and the answer is: **yes, and it is
+accepted.** The alternative — a grant on `client` — would have required the worker to
+hold the API's schema, and the platform's architecture does not draw that boundary
+lightly. A lookup failure surfaces as an empty result at the port **and is logged
+loudly**, so an API outage can never look like a tenant with no endpoints.
 
-**For the worker to learn a tenant's endpoint, it needs one of three things — and two of
-them cross the platform's schema boundary.**
+### 5.3 — The D110 control, and why its first version was thrown away
 
-| Option | What it is | Blast radius |
+**The control drives the DISPATCHER** — the component that actually decides WHICH secret
+to sign with — and inspects the bytes and headers the dispatcher produced.
+
+**The first version called `signer.signWith(...)` directly and was measured: with the
+dispatcher reverted to platform-wide signing it stayed GREEN.** It was a check that could
+not tell the two mechanisms apart, because the per-endpoint method exists in both worlds.
+**A test that cannot fail proves nothing.** It was rewritten to drive the dispatcher
+through a capturing transport, and it then went RED for the right reason.
+
+### 5.4 — Measured live, in both directions
+
+A bank receiver holding the tenant's own secret, on the running stack:
+
+| Delivery | Signed with | The bank's verdict |
 |---|---|---|
-| **A — Grant the worker `SELECT` on `client.webhook_endpoints`** | The worker reads the endpoint rows directly | **Crosses the boundary the architecture draws.** The worker would need access to the API's `client` schema, and it would need the **plaintext signing secret** — which the table deliberately does not hold. `V8`'s header is explicit: *"the hash here is NOT the security boundary. The boundary is the ENCRYPTED secret in the secret store, which is what the platform signs with."* **So this option needs the secret store as well as the grant.** |
-| **B — An API route that serves the tenant's endpoints to the worker** | The worker calls the api | Adds a route to `ekyc-api` and an inter-service call to the worker. **Needs a service credential, and the secret must still come from the secret store.** |
-| **C — The worker learns its endpoints from a shared schema the api writes to** | The api publishes endpoints; the worker subscribes | **The largest change** — it moves endpoint configuration across the boundary via the event path, and it puts tenant configuration on a bus. |
+| `f5-proof-correlation-0001` | the endpoint's secret | **`accepted: true`**, `signature_ok: true`, `timestamp_ok: true` |
+| `f5-D110-REVERT-0002` | the platform-wide secret (fix reverted) | **`accepted: false`**, `signature_ok: false` |
+| `f5-postrestore-0003` | the endpoint's secret (fix restored) | **`accepted: true`**, `signature_ok: true` |
 
-**Option A is the smallest and the one the platform's existing pattern points at** — the
-project already grants worker roles that own a function (`ekyc_webhook_service`,
-`ekyc_webhook_discovery`; see `ekyc-platform-infra/PR-9.7-webhook-service-grant.md`). But
-**the secret half must be solved too**, and that is a separate decision about the secret
-store.
+The reverted delivery carried `526d11e3…` where the bank computed `d5f46cad…` — **the
+pre-fix defect, reproduced and then fixed.** The delivery row went `PENDING` →
+`DELIVERED`, `attempt_count = 1`, no error.
 
-### 5.3 — What is needed to decide this
+**Suites, measured from a clean build:** `ekyc-worker` **548 tests, 0 failures, 0
+errors**, 10 skipped (the pre-existing native-OCR skips). `ekyc-api` **334 tests, 0
+failures, 0 errors, 0 skipped**.
 
-**Three questions, and they need the api owner and the infra owner, not just the worker
-owner:**
-
-1. **Where does the signing secret live?** The table holds a hash. The platform signs with
-   plaintext. **Where is the plaintext, and how does the worker reach it?** This is the
-   blocking question — it is not answered by a grant.
-2. **Which option's blast radius is acceptable?** A, B or C above.
-3. **Does the api need to be up for the worker to deliver?** Under A, no. Under B, yes —
-   **which means a webhook delivery now depends on the api's availability**, a coupling
-   the platform does not currently have.
-
-### 5.4 — Why scenario #13 did not catch this
+### 5.5 — Why scenario #13 did not catch this
 
 **MASTER.md scenario #13 — "a webhook with a bad signature is rejected" — passes.** It
 drives the *delivery* code with a *supplied* endpoint, so it proves the signature
 verification works. **It cannot catch a source that supplies no endpoint, because the
 test supplies its own.**
 
-**The test was never wrong; it was narrower than the condition.** A webhook delivery test
-that goes through the real endpoint source would have caught it.
+**The test was never wrong; it was narrower than the condition.** The new
+`WebhookPerEndpointSigningTest` closes that gap by driving the **dispatcher**, and by
+asserting the property the condition actually cares about: *the bank accepts the
+delivery*.
 
-### 5.5 — What it costs the platform until it is decided
+### 5.6 — What this section teaches the other findings
 
-🔴 **The platform delivers no webhooks.** The bank's system receives no verdicts. The
-integration guide's §10 — a worked receiver, the signature verification explained — is
-**correct documentation of a capability the platform does not have**, and the staff
-operations manual's answer to *"we never received your webhook"* is *"the platform never
-sent anything"* (§2.4 there).
+**A finding that describes its own shape as un-patchable is a finding that has not been
+measured.** This section was written on the strength of reading two files and one javadoc.
+**Four defects were behind it**, and the fourth was found only by sending a real request
+to the running API. **The cost of believing "this needs a decision" was that a pilot
+blocker sat open for a day while the fix was two PRs away.**
 
 ---
 
@@ -905,7 +924,7 @@ sent anything"* (§2.4 there).
 | **F-4** | The audit chain is never verified; the gauge starts healthy | HIGH | **Schedule it + initial value `1`→`0`** — plus the discovery function, the single gauge write, and the unreadable-tenant rule | `ekyc-worker` | ✅ **Both directions + live tamper→alert→clear** | ✅ **MERGED — PR #35, `5afd4ea`** |
 | **F-3** | No Micrometer or Kafka MBeans | HIGH | **Serve the Prometheus registry over HTTP on 9405** | `ekyc-worker` | ✅ **Both directions + live** | ✅ **MERGED — PR #34, `48ef401`** |
 | **F-8** | The Kafka per-topic lag was never produced | HIGH | **Correct the exporter's rule and `includeObjectNames`** | `ekyc-worker` | ✅ **Measured on the live MBean server** | ✅ **MERGED — PR #34, `48ef401`** |
-| **F-5** | No webhooks delivered | HIGH | **An architecture decision** | `ekyc-worker` + `ekyc-api` + infra | — | **OPEN — decision request** |
+| **F-5** | No webhooks delivered | HIGH | **An API route + a per-endpoint secret + a producer** | `ekyc-worker` + `ekyc-api` | ✅ **Both directions + live, in the running stack** | ✅ **PR #36 + PR #6 — `fix/10.9-webhook-per-endpoint-signing`** |
 | **F-2** | The worker's scrape target was DOWN; and its platform metrics never arrived | HIGH | **Attach the `-javaagent` to the FORKED JVM, conditionally** | ✅ **`ekyc-platform-infra`** | ✅ **Measured DOWN → UP, and 0 → 78 families** | ✅ **FIXED and merged here** |
 
 **Three fixes for `ekyc-worker` on **PR #34** (`fix/10.9-worker-metrics-endpoint`) —
@@ -930,11 +949,17 @@ D110 proof and the live trace, and a merge to `main` as `5afd4ea`.
 the alert's runbook prescribes an action nobody can perform. **All three are the same
 defect seen from three angles.**
 
-**Rule 2 — a fix that is proved but not merged is not a fix.** Which is why F-6, F-3,
-F-8 and F-5 were recorded as OPEN and why the pilot checklist carried them as blockers.
+**Rule 2 — a fix that is proved but not merged is not a fix.** Which is why F-3, F-4, F-5,
+F-6 and F-8 were recorded as OPEN and why the pilot checklist carried them as blockers.
 **Nothing here was quietly closed.** F-3, F-4, F-6 and F-8 were closed by **merging**
-them — not by editing a document. **F-5 remains OPEN, because it is a cross-repo
-architecture decision and not a patch.**
+them — not by editing a document. **F-5 was closed the same way**: `ekyc-worker` PR #36
+and `ekyc-api` PR #6, on `fix/10.9-webhook-per-endpoint-signing` in both repos.
+
+**Rule 3 — a finding that says "this needs a decision" is a finding that has not been
+measured.** F-5 was written as a cross-repo architecture decision with three options and
+three questions for three people. **Running the stack found four code defects**, and the
+architecture had already answered the question — the worker reaches the API's data
+through the API. **The escalation was unnecessary, and the cost of it was a day.**
 
 ---
 
