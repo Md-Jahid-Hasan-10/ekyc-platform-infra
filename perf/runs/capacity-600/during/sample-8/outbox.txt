@@ -1,0 +1,5 @@
+# shared.outbox backlog
+unpublished=0
+published=0
+oldest_unpublished_seconds=0
+attempts_max=0

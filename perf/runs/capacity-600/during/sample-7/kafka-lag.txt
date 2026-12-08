@@ -1,0 +1,27 @@
+# consumer groups
+ekyc-audit-consumer
+
+# consumer lag by topic
+-- group: ekyc-audit-consumer
+
+GROUP               TOPIC           PARTITION  CURRENT-OFFSET  LOG-END-OFFSET  LAG             CONSUMER-ID                                                         HOST            CLIENT-ID
+-- group: ekyc-worker
+
+Error: Consumer group 'ekyc-worker' does not exist.
+-- group: ekyc-api
+
+Error: Consumer group 'ekyc-api' does not exist.
+
+# log end offsets (producer side, per topic partition)
+-- topic: workflow.verdict_final
+workflow.verdict_final:0:0
+workflow.verdict_final:1:0
+workflow.verdict_final:2:0
+-- topic: workflow.application_created
+workflow.application_created:0:0
+workflow.application_created:1:0
+workflow.application_created:2:0
+-- topic: audit.event
+audit.event:0:0
+audit.event:1:0
+audit.event:2:0

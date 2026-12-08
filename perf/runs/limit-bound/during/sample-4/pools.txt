@@ -1,0 +1,2 @@
+# hikaricp pool state
+# pool, connections_max, connections_active, connections_idle, connections_pending

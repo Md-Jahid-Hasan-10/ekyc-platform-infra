@@ -1,0 +1,9 @@
+# liveness
+{"data":null,"error":{"code":"rate_limit.exceeded","message":"Too many requests. Please retry later.","details":{"retryAfterSeconds":60}},"requestId":"0574ba91-d759-4d46-8b64-26f978485767"}
+
+# readiness
+{"data":null,"error":{"code":"rate_limit.exceeded","message":"Too many requests. Please retry later.","details":{"retryAfterSeconds":60}},"requestId":"4f033c1c-eca6-4892-a24f-5db0a38f9e77"}
+
+# overall
+{"data":null,"error":{"code":"rate_limit.exceeded","message":"Too many requests. Please retry later.","details":{"retryAfterSeconds":60}},"requestId":"973e2be2-7346-4959-805b-162742151ad2"}
+

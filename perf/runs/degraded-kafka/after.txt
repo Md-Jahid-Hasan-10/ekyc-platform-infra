@@ -1,0 +1,7 @@
+# health after
+HTTP 200
+{"status":"UP","groups":["liveness","readiness"]}
+
+# outbox after (did it drain?)
+unpublished=0
+published=0

@@ -1,0 +1,22 @@
+# redis stats
+total_commands_processed:6192616
+instantaneous_ops_per_sec:0
+rejected_connections:0
+expired_keys:516
+
+# redis memory
+used_memory_human:1.26M
+used_memory_peak_human:1.32M
+
+# redis keyspace
+5
+
+# rate limit counters (dimension:subject:limit = count)
+ekyc:ratelimit:ip:172.22.0.7:ip = 2
+ekyc:ratelimit:ip:172.22.0.1:ip = 4
+
+# rate limit counter COUNT
+2
+
+# api key cache entries
+3

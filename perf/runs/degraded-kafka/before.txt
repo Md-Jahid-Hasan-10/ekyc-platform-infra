@@ -1,0 +1,6 @@
+# health before
+HTTP 200
+{"status":"UP","groups":["liveness","readiness"]}
+
+# outbox before
+unpublished=0

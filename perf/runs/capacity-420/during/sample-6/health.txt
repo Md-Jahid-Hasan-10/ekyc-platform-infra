@@ -1,0 +1,6 @@
+# liveness
+{"status":"UP"}
+# readiness
+{"status":"UP"}
+# overall
+{"status":"UP","groups":["liveness","readiness"]}

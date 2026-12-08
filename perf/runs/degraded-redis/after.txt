@@ -1,0 +1,5 @@
+# degraded counter after
+ekyc_rate_limit_degraded_total 811.0
+
+# health after
+{"status":"DOWN","groups":["liveness","readiness"]}

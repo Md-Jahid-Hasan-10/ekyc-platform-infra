@@ -1,0 +1,12 @@
+# hikaricp pool state
+# pool, connections_max, connections_active, connections_idle, connections_pending
+ekyc-api-pool 10.0 0.0 2.0 0.0
+
+# hikaricp timeouts (cumulative)
+hikaricp_connections_timeout_total{pool="ekyc-api-pool"} 0.0
+
+# the platform's own counters
+ekyc_rate_limit_degraded_total 0.0
+ekyc_requests_total{tenant="726fae34-b1f6-43fa-86da-67d90dc5ae12"} 260568.0
+ekyc_requests_total{tenant="9252004f-2f0a-43da-aaf7-fc79f1b0af18"} 282668.0
+ekyc_requests_total{tenant="aa171410-a929-468b-91f4-672c090eb068"} 264239.0

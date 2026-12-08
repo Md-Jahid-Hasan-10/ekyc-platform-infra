@@ -1,0 +1,12 @@
+# health before
+HTTP 200
+{"status":"UP","groups":["liveness","readiness"]}
+
+# connections before
+ek_admin=12
+ekyc_audit_retention=1
+ekyc_session_app=1
+ekyc_shared_owner=2
+ekyc_shared_publisher=1
+ekyc_webhook_service=1
+

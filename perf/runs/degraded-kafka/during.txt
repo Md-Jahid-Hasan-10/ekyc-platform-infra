@@ -1,0 +1,11 @@
+# health during
+HTTP 503
+{"status":"DOWN","groups":["liveness","readiness"]}
+
+# readiness during
+HTTP 503
+{"status":"DOWN"}
+
+# outbox during
+unpublished=0
+oldest_unpublished_seconds=0

@@ -1,0 +1,55 @@
+# pool state during (sampled while the request was in flight)
+-- sample 1
+hikaricp_connections_pending{pool="ekyc-api-pool"} 0.0
+hikaricp_connections_active{pool="ekyc-api-pool"} 0.0
+hikaricp_connections_timeout_total{pool="ekyc-api-pool"} 0.0
+
+# connections by role
+ek_admin=13
+ekyc_audit_retention=1
+ekyc_client_app=1
+ekyc_session_app=1
+ekyc_shared_owner=2
+ekyc_shared_publisher=1
+ekyc_webhook_service=1
+
+
+# queries waiting on a lock
+1
+
+-- sample 2
+hikaricp_connections_pending{pool="ekyc-api-pool"} 0.0
+hikaricp_connections_active{pool="ekyc-api-pool"} 0.0
+hikaricp_connections_timeout_total{pool="ekyc-api-pool"} 0.0
+
+# connections by role
+ek_admin=13
+ekyc_audit_retention=1
+ekyc_client_app=1
+ekyc_session_app=1
+ekyc_shared_owner=2
+ekyc_shared_publisher=1
+ekyc_webhook_service=1
+
+
+# queries waiting on a lock
+1
+
+-- sample 3
+hikaricp_connections_pending{pool="ekyc-api-pool"} 0.0
+hikaricp_connections_active{pool="ekyc-api-pool"} 0.0
+hikaricp_connections_timeout_total{pool="ekyc-api-pool"} 0.0
+
+# connections by role
+ek_admin=13
+ekyc_audit_retention=1
+ekyc_client_app=1
+ekyc_session_app=1
+ekyc_shared_owner=2
+ekyc_shared_publisher=1
+ekyc_webhook_service=1
+
+
+# queries waiting on a lock
+1
+

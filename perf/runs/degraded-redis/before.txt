@@ -1,0 +1,5 @@
+# degraded counter before
+ekyc_rate_limit_degraded_total 0.0
+
+# health before
+{"status":"UP","groups":["liveness","readiness"]}

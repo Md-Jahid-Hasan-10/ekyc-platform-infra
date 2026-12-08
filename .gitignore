@@ -45,3 +45,16 @@ Thumbs.db
 # checkers. Running them leaves a __pycache__ behind.
 __pycache__/
 *.py[cod]
+
+# --- Performance suite credentials ---
+# `perf/tenants.json` IS the credential file: three tenants' live API keys,
+# minted by `perf/seed_perf_tenants.sh`. It is never committed.
+#
+# The run ARTEFACTS under `perf/runs/` are the opposite case — they are the
+# evidence the report (`KNOWN-LIMITS.md`) quotes its numbers from, so they
+# ARE committed. But k6 writes `setup_data` (the credential pool) verbatim
+# into every `perf-summary.json`, so they are redacted by
+# `perf/redact_secrets.py` before they are committed. That redaction is a
+# deliberate step, not an accident of the tooling: if it is ever skipped,
+# this rule is the backstop that keeps the keys out of the history.
+perf/tenants.json
