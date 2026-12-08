@@ -340,49 +340,96 @@ post-pilot list.
 
 ### 1.8 — The audit chain verification runs on a schedule and its result is visible
 
-❌ **NOT MET.** The verification **never runs**, and the gauge is **wired to report healthy
-before anything is verified**.
+✅ **MET.** The verification **runs every five minutes**, and its result is **visible in
+Prometheus** — and the alert was observed **firing** against a deliberately tampered
+row, and observed **clearing** when the row was restored.
 
-**Measured, 08 Dec 2026:**
+**What it was, measured 08 Dec 2026 (before the fix):**
 
 - `ekyc-worker/src/main/java/com/ekyc/worker/audit/AuditService.java` — `verify(...)` sets
-  the gauge but **has no caller in main source**. `grep -rn "\.verify(" src/main/java/`
-  returns **nothing**.
-- There are **5** `@Scheduled` jobs in the worker; **none** of them verifies the chain.
+  the gauge but **had no caller in main source**. `grep -rn "\.verify(" src/main/java/`
+  returned **nothing**.
+- There were **5** `@Scheduled` jobs in the worker; **none** of them verified the chain.
 - `ekyc-worker/src/main/java/com/ekyc/worker/observability/WorkerMetrics.java:106` —
   `private final AtomicLong auditChainVerified = new AtomicLong(1);` — **the gauge's
-  initial value is 1, i.e. "verified"**. A chain that has never been verified reports
+  initial value was 1, i.e. "verified"**. A chain that had never been verified reported
   healthy.
-- `AuditChainVerificationFailed` therefore **can never fire**.
+- `AuditChainVerificationFailed` therefore **could never fire**.
 
-**This is the D160 shape.** A guard that can never fire is not a guard, and a gauge that
+**This was the D160 shape.** A guard that can never fire is not a guard, and a gauge that
 starts at "healthy" is worse — it is a guard that reports success without ever having
-been tested. The real check exists and is sound: `verifyChain` performs the five-point
+been tested. The real check existed and was sound: `verifyChain` performs the five-point
 check (payload hash, row hash, link, gap, genesis).
 
-**And the result would not be visible anyway**, because the worker exports no platform
-metrics (condition 1.6). Even if the job were scheduled, `ekyc_audit_chain_verified`
-would not appear in Prometheus.
+**And the result would not have been visible anyway**, because the worker exported no
+platform metrics (condition 1.6). Even with the job scheduled, `ekyc_audit_chain_verified`
+would not have appeared in Prometheus.
 
-**The alert rule exists, and it is worse than useless as it stands.**
+**The alert rule existed, and it was worse than useless as it stood.**
 `prometheus/rules/platform.yml` carries `AuditChainVerificationFailed`
 (`expr: ekyc:audit_chain_verified == 0`, `for: 1m`, `severity: critical`), and its
 runbook reads:
 
 > *"Run the audit chain verification and find the row that breaks it."*
 
-**Nobody can run the audit chain verification.** There is no route, no CLI and no
-scheduled job that runs it — `verify()` has no caller. So the alert's prescribed
-remedy is unavailable to whoever the alert reaches. And the alert cannot fire in the
-first place: the gauge it watches is never exported, and the value it would watch
-starts at **1** anyway. **A `critical` alert whose runbook instructs an action that
+**Nobody could run the audit chain verification.** There was no route, no CLI and no
+scheduled job that ran it — `verify()` had no caller. So the alert's prescribed
+remedy was unavailable to whoever the alert reached. And the alert could not fire in the
+first place: the gauge it watched was never exported, and the value it would watch
+started at **1** anyway. **A `critical` alert whose runbook instructs an action that
 cannot be performed, on a metric that does not exist, is the clearest single statement
-of what is missing.**
+of what was missing.**
 
-**Blocker:** 🔴 **The audit chain is never verified, and its gauge lies.** The fix is in
-`ekyc-worker` — a `@Scheduled` job calling `verifyChain`, and the gauge's initial value
-changed to 0. **This is a privacy/compliance control, so it is a pilot-blocker**, not a
-post-pilot item.
+**The fix** — `ekyc-worker` PR #35, merged to `main` as `5afd4ea`:
+
+| Change | File |
+|---|---|
+| The pass over every tenant's chain | `audit/AuditChainVerificationService.java` (new) |
+| The scheduled job — every 5 min, Redis-locked, writes the gauge ONCE | `audit/AuditChainVerificationJob.java` (new) |
+| Its own pool as `ekyc_audit_app` — a role with **no `UPDATE`**, so it cannot repair the chain it verifies | `config/AuditChainVerificationConfig.java` (new) |
+| `verifyQuietly()` — the chain walk without the per-tenant gauge write | `audit/AuditService.java` |
+| The gauge **starts at 0** | `observability/WorkerMetrics.java` |
+| Its own Redis lock key, so the retention pass cannot stop the verification pass | `audit/RedisRetentionLock.java` |
+
+**Proved live, 09 Dec 2026 — the whole chain, end to end:**
+
+| Step | Observed |
+|---|---|
+| Worker restart | `audit chain verification: pass complete — 1 tenant(s), all chains verified` |
+| The worker's endpoint | `ekyc_audit_chain_verified 1.0` on `http://127.0.0.1:9405/metrics` |
+| Prometheus | `ekyc_audit_chain_verified` = 1 (`instance: worker:9405`); `ekyc:audit_chain_verified` = 1 |
+| **Tamper** — owner `UPDATE` on row 2's payload | `UPDATE 1` |
+| The job at 17:55:19 | `audit chain verification FAILED: client 8f2a1b3c-… — the payload hash does not match the payload: the payload of event at sequence 2 was altered (broken at sequence 2)` |
+| The gauge | `ekyc_audit_chain_verified 0.0` |
+| Prometheus | `ekyc:audit_chain_verified` = 0; `ALERTS{alertname='AuditChainVerificationFailed'}` → `pending` → **`firing`, `severity: critical`** |
+| **Restore** — payload recovered from the Kafka topic | `UPDATE 1`; `payload_hash` back to `0616ad2e…` |
+| The job at 18:00:19 | `pass complete — 1 tenant(s), all chains verified` |
+| The gauge / Prometheus / the alert | 1 / 1 / **`ALERTS` empty — cleared** |
+
+**The alert now fires, and it clears.** That is the condition, met and measured.
+
+**D110, both directions.** Nine integration tests, plus the unit assertion on the gauge's
+initial value. The integration suite runs as the **production role** (`ekyc_audit_app`),
+because the role's inability to see rows without a tenant context is exactly what makes
+the false pass possible — a test as the schema owner would pass whether or not the
+tenant-context wiring was correct. The tamper is done through a **separate owner
+connection**, as a real tamperer with database access would.
+
+| Break | Test that went RED | Failures |
+|---|---|---|
+| The job's gauge write disabled | `anUntamperedChainVerifiesAndTheGaugeGoesToOne` | 1 |
+| Detection always reports valid | 4 tests, incl. `aTamperedChainIsFoundAndTheGaugeGoesToZero` | 4 |
+| The gauge's initial value back to `new AtomicLong(1)` | `WorkerMetricsTest.gaugesExistFromTheStart` | 1 |
+| Per-tenant `verify()` restored **and** the job write disabled | `theGaugeIsZeroWhenOneTenantIsBrokenAndAnotherIsVerifiedLast` — **and only that one** | 1 |
+
+**Suites, measured.** Worker unit: **546 run, 0 failures, 0 errors, 10 skipped** (the
+skips are the pre-existing native-OCR skips). Full `./mvnw -o verify -Pintegration`:
+**292 run, 0 failures, 0 errors, 0 skipped** — BUILD SUCCESS.
+
+**Blocker:** ✅ **CLEARED.** The audit chain is verified on a schedule, its result is
+visible in Prometheus, and the `AuditChainVerificationFailed` alert was observed firing
+at `severity: critical` against a tampered row and observed clearing when the row was
+restored.
 
 ---
 
@@ -448,24 +495,25 @@ customers.
 | 5 | The pilot bank's integration guide is current | ❌ Not met — §10 describes a capability the platform lacks |
 | 6 | The dashboards and alerts are live and someone is watching them | 🟡 Partly — targets up, **seven of the eleven alerts can never fire and one is dormant**, nobody watching |
 | 7 | The on-call contact and the escalation path are documented | 🟡 Partly — the path exists, the contact does not |
-| 8 | The audit chain verification runs on a schedule and its result is visible | ❌ Not met — never runs, and the gauge starts at "verified" |
+| 8 | The audit chain verification runs on a schedule and its result is visible | ✅ **Met** — runs every 5 min; the alert was observed **firing** against a tampered row and observed clearing |
 | 9 | A rollback plan exists | ❌ Not met — none exists |
 | 10 | The customer-facing copy reviewed by a native Bangla speaker | ❌ Not met — the review has not happened |
 
-**0 met. 3 partly met. 7 not met or unmeasurable.**
+**1 met. 3 partly met. 6 not met or unmeasurable.**
 > 🔴 **CORRECTION, re-measured 08 Dec 2026 by counting the table above (D157 — a count is
-> a measurement, not a narrative).** This line used to read **"3 of 10 met. 1 partly met.
-> 6 not met or unmeasurable."** **That was wrong, and the table it sits under is what
-> proves it.** Counting the ten rows by their status marker:
+> a measurement, not a narrative), then re-counted 09 Dec 2026 after F-4 closed.** This
+> line used to read **"3 of 10 met. 1 partly met. 6 not met or unmeasurable."** **That
+> was wrong, and the table it sits under is what proves it.** Counting the ten rows by
+> their status marker:
 >
 > | Status | Count | Conditions |
 > |---|---|---|
-> | ✅ **MET** | **0** | — **none** |
+> | ✅ **MET** | **1** | **8** — the audit chain verification now runs on a schedule, its result is in Prometheus, and the alert was observed firing against a tampered row |
 > | 🟡 **PARTLY MET** | **3** | 1, 6, 7 |
 > | ⛔ **CANNOT BE MEASURED** | **2** | 2, 3 |
-> | ❌ **NOT MET** | **5** | 4, 5, 8, 9, 10 |
+> | ❌ **NOT MET** | **4** | 4, 5, 9, 10 |
 >
-> **So the honest tally is: 0 MET, 3 PARTLY MET, 7 NOT MET OR UNMEASURABLE.**
+> **So the honest tally is: 1 MET, 3 PARTLY MET, 6 NOT MET OR UNMEASURABLE.**
 >
 > **Where the wrong tally came from.** It predates F-7. **Condition 6 — "the dashboards
 > and alerts are live and someone is watching them" — was ✅ MET before the alert count
@@ -487,6 +535,15 @@ customers.
 > **This makes the checklist WORSE, not better, and the direction of the error is the
 > point:** the earlier tally claimed three of the ten pilot conditions were satisfied.
 > **None of them are.** Every one of the ten still needs the pilot to start.
+>
+> **What F-4 changed, 09 Dec 2026.** Condition 8 is now ✅ **MET** — the only condition
+> that is. The audit chain verification runs every five minutes as a job that holds
+> `SELECT, INSERT` and **no `UPDATE`** on the audit table (so it cannot repair the chain
+> it verifies), the gauge starts at **0** instead of 1, and the `AuditChainVerificationFailed`
+> alert was observed **firing** at `severity: critical` against a deliberately tampered
+> row and observed **clearing** when the row was restored. `ekyc-worker` PR #35, merged to
+> `main` as `5afd4ea`. **One of the ten is now genuinely satisfied, and it is the one
+> that mattered most.**
 
 ### 2.1 — The three that block the pilot most
 
@@ -497,11 +554,13 @@ deployed environment"* and there is none — the compose stack runs only the `sa
 profile. Everything downstream of "it works locally" is unverified, and the pilot bank
 would be the first thing to run against a real deployment.
 
-**🔴 2. The worker delivers no webhooks, and no audit chain verification runs.** These
-are the two features the bank is *actually* buying at the pilot: the bank's system
-receiving a verdict, and the bank's regulator being able to show an unbroken audit chain.
-Both are severed today — one at an endpoint port that was never wired, one at a
-`verify()` method with no caller and a gauge that starts healthy.
+**🔴 2. The worker delivers no webhooks.** This is the feature the bank is *actually*
+buying at the pilot: the bank's system receiving a verdict. It is severed at an
+endpoint port that was never wired. **The other half of this item — the audit chain
+verification — is now FIXED and MERGED** (`ekyc-worker` PR #35, `5afd4ea`): it runs every
+five minutes, and the `AuditChainVerificationFailed` alert was observed firing against a
+tampered row and observed clearing when the row was restored. **One of the two features
+the bank is buying now works, and it is the compliance one.**
 
 **🔴 3. There is no pilot bank.** Conditions 3, 4 and 5 all name one, and the guide's
 own §13 says so. This is a business blocker; the engineering blockers above are the ones
@@ -600,7 +659,7 @@ In order, because each one unblocks the next.
 | 2 | **Build a production deployment path.** Conditions 1, 2 and 9 all say "the deployed environment". | infra | 1 |
 | 3 | **Wire the worker's webhook endpoint port** — a cross-repo architecture decision. | Yamin + Jahid + infra | — |
 | 4 | **Fix the DLT serializer.** One line. | Yamin | — |
-| 5 | **Schedule the audit chain verification and fix the gauge's initial value.** | Yamin | — |
+| 5 | ~~**Schedule the audit chain verification and fix the gauge's initial value.**~~ **DONE — `ekyc-worker` PR #35, merged to `main` as `5afd4ea`. Verified live: the gauge starts at 0, the job runs every 5 minutes, and `AuditChainVerificationFailed` was observed firing at `severity: critical` against a tampered row and observed clearing when the row was restored.** | ~~Yamin~~ | — **done** |
 | 6 | ~~**Add `micrometer-registry-jmx` and set Kafka's `metrics.reporters`.**~~ **SUPERSEDED — the fix is on **PR #34** against `ekyc-worker` (F-2, F-3, F-8): the worker now serves its Prometheus registry over HTTP on 9405, and the exporter's Kafka rules are corrected.** | Yamin | **merge PR #34** |
 | 7 | **Turn the API's HTTP request timer into a histogram** so `http_server_requests_seconds_bucket` exists. Without it the p95-latency alert can never fire (F-7). | Jahid | — |
 | 8 | **Parameterise the scenario ITs to point at a deployed database.** | Jahid + Yamin | 2 |
@@ -608,10 +667,13 @@ In order, because each one unblocks the next.
 | 10 | **Native-speaker Bangla review.** | product | — |
 | 11 | **Write and rehearse the rollback plan.** | platform | 2 |
 
-Items 3, 4, 5 and 6 are all in `ekyc-worker` (item 3 also needs `ekyc-api` and the infra
+Items 3, 4 and 6 are all in `ekyc-worker` (item 3 also needs `ekyc-api` and the infra
 owner). They are **handed off in full, with the proofs**, in `WORKER-HANDOFF.md` — this
-task cannot push to that repo. **Item 7 is in `ekyc-api`**, which this task also may not
-push to; the fix is **one configuration block** and is written out in `FINDINGS.md` F-7.
+task cannot push to that repo. **Item 5 is DONE**: the fix was taken through the repo's
+own workflow — a branch, a PR carrying the D110 proof and the live tamper-to-alert
+trace, and a merge to `main` — so it is a merged change rather than a handoff.
+**Item 7 is in `ekyc-api`**, which this task also may not push to; the fix is **one
+configuration block** and is written out in `FINDINGS.md` F-7.
 
 **An item that is on no list because it is not code:** 🔴 **eight of the eleven alert
 rules are silent** — seven can never fire, and the eighth (`ApiErrorRateHigh`) has
