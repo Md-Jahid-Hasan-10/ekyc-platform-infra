@@ -48,6 +48,29 @@ jobs:
         with:
           python-version: '3.12'
 
+      # PyYAML, DECLARED AND PINNED.
+      #
+      # All three Python scripts parse YAML -- the recording rules, the
+      # datasource provisioning -- and they all do `import yaml`. PyYAML was
+      # never installed by this workflow and never declared in a
+      # requirements file, because there is no requirements file: the scripts
+      # were written on a machine that happened to have it.
+      #
+      # On the runner the import failed:
+      #
+      #     ModuleNotFoundError: No module named 'yaml'
+      #
+      # which is the same class of failure as the path bug above -- a check
+      # that dies before it checks anything. A pipeline step that depends on
+      # an undeclared package is a step whose behaviour is decided by the
+      # runner image, and the runner image changes underneath you.
+      #
+      # The version is pinned so the check runs against a known parser. An
+      # unpinned dependency means the pipeline's meaning can change without
+      # anything in this repository changing.
+      - name: Install the Python dependencies
+        run: pip install --disable-pip-version-check "PyYAML==6.0.4"
+
       # The check that every metric the recording rules read is actually
       # published by one of the two deployables.
       #
