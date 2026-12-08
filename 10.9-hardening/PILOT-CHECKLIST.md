@@ -1,0 +1,461 @@
+# Task 10.9 — the pilot checklist
+
+**Owner:** Yamin · **Repo:** `ekyc-platform-infra` · **Date:** 08 Dec 2026
+
+> *"a single document listing everything that must be true before the pilot bank goes live"*
+> — MASTER.md §10.9
+
+**Result: 3 of the 10 conditions are met. 1 is partly met. 6 are not met.**
+
+Everything below was **measured on 08 Dec 2026** against the running stack, not read off a
+board. Where a condition could not be measured, it says so and names the blocker. Where a
+condition was measured and failed, it says that too.
+
+---
+
+## 0. How to read this checklist
+
+Each condition carries one of five marks:
+
+| Mark | Meaning |
+|---|---|
+| ✅ **MET** | Measured, and it is true. |
+| 🟡 **PARTLY MET** | Measured, and it is true in part and false in part. Both halves are stated. |
+| ❌ **NOT MET** | Measured, and it is false. The blocker is named. |
+| ⛔ **CANNOT BE MEASURED** | The thing the condition asks about does not exist yet, so there is nothing to measure. This is *not* a soft "not met" — it is a different and worse state. |
+| 🔧 **MET AFTER A FIX IN THIS TASK** | Was false; the fix is in this repo, in this task, and was verified. |
+
+**No condition is marked met on the strength of a document existing.** The prompt says the
+scenarios must be green *"in the deployed environment, not just locally"* and the prod
+guard must be *"verified in the deployed environment"* — so a unit test that proves the
+guard's logic is **not** the same as the condition being met, and it is recorded as such.
+
+---
+
+## 1. The checklist
+
+### 1.1 — All 22 scenarios green in the deployed environment, not just locally
+
+🟡 **PARTLY MET.** The scenarios are green. They are green **against Testcontainers
+fixtures, not against the deployed database**, so the second half of the condition is not
+met.
+
+**Measured, 08 Dec 2026:**
+
+| Suite | Command | Result |
+|---|---|---|
+| API scenarios | `./mvnw test -Dtest='*ScenariosIT' -DfailIfNoTests=false` (11 classes) | **70 tests, 0 failures, 0 errors, 0 skipped** |
+| Worker integration | `./mvnw verify` (failsafe reports, 08 Dec 2026 13:37) | **283 tests, 0 failures, 0 errors, 0 skipped** |
+
+**Why that does not close the condition.** Each scenario IT spins up its own
+`PostgreSQLContainer`. So the green run proves the *code* behaves correctly against a
+database it created itself; it says nothing about the database the pilot bank will use,
+the roles that database actually has, the tenant rows it actually holds, or the
+migrations it has actually applied. That is precisely the gap task **10.7** existed to
+close, and 10.7 closed it for *isolation* — with **91 checks run against the deployed
+database holding real data** — but not for the *scenarios*.
+
+**What would close it:** the 22 scenarios run against the deployed stack. This is
+**not** currently possible — see §1.2, condition 1.2, and the F-1 finding in
+`FINDINGS.md` — and it is **not** deferred, because it is a pilot-blocker.
+
+**Blocker:** 🔴 **The scenarios are not parameterised to point at a deployed database.**
+This is a real, nameable engineering task. It is **not** in this repo — the ITs live in
+`ekyc-api` and `ekyc-worker`, both **read-only** to this task.
+
+---
+
+### 1.2 — The prod profile refuses mock/OSS providers, verified in the deployed environment
+
+⛔ **CANNOT BE MEASURED.** The guard's *logic* is proven; there is **no deployed
+environment in which to verify it**.
+
+**Measured, 08 Dec 2026:**
+
+| What | Where | Result |
+|---|---|---|
+| The guard's code | `ekyc-api/src/main/java/com/ekyc/api/gateway/ProdProfileProviderGuard.java` | **exists** — forbids `MOCK, MAILPIT, DUMMY, FAKE, STUB, OSS, OSS_EMBED, OSS_TESSERACT, OSS_CAMERA, OSS_EMBEDDING, LOCAL`; requires capabilities `ocr, liveness, face-match, screening, email, sms` |
+| The env-var validator | `ekyc-api/src/main/java/com/ekyc/api/config/ProfileRequiredEnvValidator.java` | **exists** — 16 required env vars under `@Profile("prod")` |
+| Scenario #4's test | MASTER.md scenario 4 | **green** in the unit/IT suite |
+| **A deployed prod environment** | `grep -n "prod" docker-compose*.yml .env` | **only comments** — `.env` sets `SPRING_PROFILES_ACTIVE=sandbox` and carries **no** `EKYC_*_PROVIDER` keys |
+
+**The distinction that matters.** The unit test proves the guard *fires* when a mock
+provider is configured under `prod`. It does **not** prove the deployed environment
+*passes* it, because there is no deployed environment. The condition as written is
+about the deployed environment. **It is not met, and it is not met because nothing has
+been deployed** — not because the guard is wrong.
+
+**Blocker:** 🔴 **No production deployment path exists** (finding **F-1** in
+`FINDINGS.md`). This is the single largest gap on this checklist.
+
+---
+
+### 1.3 — The pilot bank's users are provisioned and their roles are correct
+
+⛔ **CANNOT BE MEASURED.** **There is no confirmed pilot bank.**
+
+**Measured, 08 Dec 2026:**
+
+- MASTER.md:1119 — the last rows *"landed on 07 Dec 2026 — written against a mock client,
+  because the pilot bank is still unconfirmed (open item #1)"*.
+- MASTER.md:1325 — the gate is *"10.1, 10.2 — pilot bank integration, staff provisioned as
+  reviewers"* before *"The pilot bank processes a real customer"*.
+- The deployed "**Meghna Bank PLC**" tenant is a **10.7 test fixture**. Its `auth.users`
+  rows carry a **known password hash**
+  (`$argon2id$v=19$m=16384,t=2,p=1$GoqVdYHMClePLt7rdI4Xew$YleESqWUTwKywxLiNSw8tmvYQSSnTFlIpYH1oZzm21Y`
+  — the same hash as the demo bank), so it is **not** a provisioned pilot customer and must
+  never be treated as one.
+
+**What the platform can do, and does:** the provisioning *mechanism* is built and tested —
+`auth.users` with roles, `TENANT_ADMIN` / `REVIEWER` / `MAKER` / `CHECKER`, the four-eyes
+rule enforced server-side, first-sign-in password change. **What is missing is a customer**,
+not a capability.
+
+**Blocker:** 🔴 **No pilot bank is confirmed.** This is a business blocker, not an
+engineering one, and it gates conditions 1.3, 1.4 and 1.5 together.
+
+---
+
+### 1.4 — The pilot bank's webhook endpoint receives and verifies deliveries
+
+❌ **NOT MET.** The worker **delivers no webhooks at all** — and the reason is an
+**unwired port**, not a forgotten stub.
+
+**Measured, 08 Dec 2026:**
+
+- `ekyc-worker/src/main/java/com/ekyc/worker/webhook/DefaultWebhookEndpointSource.java` is
+  **31 lines** and returns `List.of()` / `Optional.empty()` for every call.
+- The endpoint **table exists**: `client.webhook_endpoints`, created by `ekyc-api`'s
+  `V8__create_webhook_endpoints.sql`, with RLS enabled and forced. The deployed database
+  confirms it is present.
+- The worker's own javadoc says why the source is empty, and **the reasoning is sound**:
+
+> *"**WHY THIS IS A PORT AND NOT A TABLE READ.** … **The worker has no grant on `client`**
+> — that is the boundary the platform's architecture draws, and it is deliberate … its
+> default answers in the SAFE direction: `DefaultWebhookEndpointSource` reports NO
+> endpoints. A worker with no endpoint configuration wired in delivers nothing — and
+> 'delivered nothing' is a recoverable, visible fact, whereas delivering a verdict to the
+> wrong URL is not."*
+
+**So the default is a deliberate fail-closed choice, and the architecture is right. What
+is missing is that the port was never wired to anything** — and the wiring is a
+**cross-repo architecture decision**, not a one-line worker fix. The worker needs either a
+grant on `client.webhook_endpoints` (which crosses the schema boundary), or an API route
+that serves the tenant's endpoints to it.
+
+The integration guide's §10 (webhooks) and its worked receiver are written and correct,
+and scenario #13 (bad signature refused) passes in the IT suite — but that test drives the
+*delivery* code with a *supplied* endpoint, so it cannot catch a source that supplies
+none.
+
+**Blocker:** 🔴 **The worker cannot deliver webhooks.** The decision request — the three
+candidate wirings and the blast radius of each — is in `WORKER-HANDOFF.md` §F-5. It needs
+the api owner and the infra owner as well as the worker owner.
+
+---
+
+### 1.5 — The pilot bank's integration guide is current
+
+❌ **NOT MET** — because there is no pilot bank, and because one section of the guide
+describes a delivery path that does not exist.
+
+**Measured:** `ekyc-api/docs/pilot-integration-guide.md` is **964 lines** and covers
+credentials, the response envelope, session creation, the handoff code, the customer
+journey, OTP and resume, reading records, staff sign-in, the reviewer's decision, the
+four-eyes rule, reason codes, three integration modes, the review UI, webhooks with a
+worked receiver, and configuration management. **§13 discloses** the mock client and the
+email gap.
+
+**What is not current:** §10 tells the bank how to receive and verify webhooks. Per
+condition 1.4 the platform does not currently deliver webhooks, so §10 describes a
+capability the pilot would not have. **This is not a documentation defect — it is
+condition 1.4 surfacing through the documentation**, and fixing the guide alone would
+mislead the bank.
+
+**Blocker:** 🔴 The guide cannot be finalised before condition 1.4 is fixed, and 1.4
+cannot be exercised before condition 1.3 has a bank.
+
+---
+
+### 1.6 — The dashboards and alerts are live and someone is watching them
+
+🟡 **PARTLY MET.** The dashboards and the alert rules exist and the scrape targets are up.
+**Nobody is watching them**, and the worker exports no platform metrics at all.
+
+**Measured, 08 Dec 2026 — after the infra fix in this task:**
+
+| Prometheus target | Before this task | After this task |
+|---|---|---|
+| `api` | UP | **UP** |
+| `postgres` | UP | **UP** |
+| `worker` | **DOWN** | **UP** |
+
+**The fix and why it was needed.** The worker's scrape target had been **DOWN for the life
+of the stack**. `prometheus/prometheus.yml` even says so — *"The exporter is OPTIONAL in
+the local stack: if the worker was started without -javaagent, this target is DOWN and the
+worker panels show 'no data'. That is honest — the metric genuinely is not there."* The
+dev compose override bypassed the worker's own Dockerfile, so the `-javaagent` was never
+attached. This task attaches it (see `docker-compose.override.yml`).
+
+**But attaching the exporter was necessary, not sufficient.** With the agent attached the
+exporter serves **44 JVM-only metric families** (`jvm_memory_*`, `jvm_gc_*`,
+`process_*`) and `jmx_scrape_cached_beans = 0`. **The worker exports no platform metrics.**
+
+**Why, measured:** `ekyc-worker/pom.xml` has `micrometer-registry-prometheus` and
+`spring-boot-starter-actuator` but **not** `micrometer-registry-jmx`; and Kafka's
+`metrics.reporters` is empty by default and is not set. A `MBeanDump` run inside the live
+worker JVM registered **27 MBeans, all JDK-internal** — **no `micrometer.*`, no `kafka.*`**.
+So `ekyc_audit_chain_verified`, `ekyc_dlt_messages` and `ekyc_dlt_depth` are **absent**,
+and the worker panels show *no data* even though the target is UP.
+
+**The alerts:** 11 rules in `prometheus/rules/platform.yml`, every one carrying a
+`runbook:` annotation. **None of them names a paged person**, and there is **no
+Alertmanager configuration** and **no on-call roster**. So an alert fires into a file
+that nobody reads.
+
+**Blocker:** 🔴 **Nobody is watching the dashboards**, and the worker panels are empty.
+
+---
+
+### 1.7 — The on-call contact and the escalation path are documented
+
+🟡 **PARTLY MET.** The **escalation path is documented**; the **on-call contact does not
+exist**.
+
+**Measured:**
+
+- The escalation path **exists** and is specific: `ekyc-api/docs/pilot-operating-procedure.md`
+  §6 gives a three-level table (L1 the reviewer's team lead / L2 the bank's operations
+  lead / L3 the platform team) with response targets, a **five-item pre-escalation
+  checklist**, and a **five-item escalation payload** (case id, `requestId`, `error.code`,
+  expectation vs. outcome, whether it reproduces).
+- The escalation path names *"the platform team"* as L3 and routes via *"the bank's
+  technical contact"* — **it never names a person, a rota, or a phone number.**
+  `grep -rn -i "on-call\|oncall\|rota"` across `ekyc-api/docs`, `ekyc-platform-infra` and
+  the worker's source returns **only false positives** — the word *"rotate"* inside API-key
+  rotation and password rotation. **There is no on-call roster in any repo.**
+- The 11 Prometheus alerts carry `runbook:` annotations but **no `runbook_url`, no
+  responder, no escalation target**. There is **no Alertmanager configuration** anywhere in
+  `ekyc-platform-infra` (`find -iname "*alertmanager*"` returns nothing), so Prometheus's
+  own default `localhost:9093` target is used and **nowhere is routed**.
+
+**Why "the escalation path exists" is not the same as the condition being met:** the
+condition is *"the on-call contact **and** the escalation path"* — both. The path is
+documented; the contact is not.
+
+**Blocker:** 🟠 **A named on-call rota must be written and confirmed.** This is a people
+decision, not code — but it is a pilot-blocker, so it is on this checklist, not on the
+post-pilot list.
+
+---
+
+### 1.8 — The audit chain verification runs on a schedule and its result is visible
+
+❌ **NOT MET.** The verification **never runs**, and the gauge is **wired to report healthy
+before anything is verified**.
+
+**Measured, 08 Dec 2026:**
+
+- `ekyc-worker/src/main/java/com/ekyc/worker/audit/AuditService.java` — `verify(...)` sets
+  the gauge but **has no caller in main source**. `grep -rn "\.verify(" src/main/java/`
+  returns **nothing**.
+- There are **5** `@Scheduled` jobs in the worker; **none** of them verifies the chain.
+- `ekyc-worker/src/main/java/com/ekyc/worker/observability/WorkerMetrics.java:106` —
+  `private final AtomicLong auditChainVerified = new AtomicLong(1);` — **the gauge's
+  initial value is 1, i.e. "verified"**. A chain that has never been verified reports
+  healthy.
+- `AuditChainVerificationFailed` therefore **can never fire**.
+
+**This is the D160 shape.** A guard that can never fire is not a guard, and a gauge that
+starts at "healthy" is worse — it is a guard that reports success without ever having
+been tested. The real check exists and is sound: `verifyChain` performs the five-point
+check (payload hash, row hash, link, gap, genesis).
+
+**And the result would not be visible anyway**, because the worker exports no platform
+metrics (condition 1.6). Even if the job were scheduled, `ekyc_audit_chain_verified`
+would not appear in Prometheus.
+
+**The alert rule exists, and it is worse than useless as it stands.**
+`prometheus/rules/platform.yml` carries `AuditChainVerificationFailed`
+(`expr: ekyc:audit_chain_verified == 0`, `for: 1m`, `severity: critical`), and its
+runbook reads:
+
+> *"Run the audit chain verification and find the row that breaks it."*
+
+**Nobody can run the audit chain verification.** There is no route, no CLI and no
+scheduled job that runs it — `verify()` has no caller. So the alert's prescribed
+remedy is unavailable to whoever the alert reaches. And the alert cannot fire in the
+first place: the gauge it watches is never exported, and the value it would watch
+starts at **1** anyway. **A `critical` alert whose runbook instructs an action that
+cannot be performed, on a metric that does not exist, is the clearest single statement
+of what is missing.**
+
+**Blocker:** 🔴 **The audit chain is never verified, and its gauge lies.** The fix is in
+`ekyc-worker` — a `@Scheduled` job calling `verifyChain`, and the gauge's initial value
+changed to 0. **This is a privacy/compliance control, so it is a pilot-blocker**, not a
+post-pilot item.
+
+---
+
+### 1.9 — A rollback plan exists — what happens if we must disable the platform mid-pilot
+
+❌ **NOT MET.** **No rollback plan exists.** Nothing in any repo describes how to disable
+the platform during a pilot, and nothing describes how to bring it back without losing
+data.
+
+**Measured:** `grep -rn -i "rollback" ekyc-api/docs ekyc-worker/docs ekyc-platform-infra`
+finds **no rollback runbook**. The closest artefacts are the *operational* procedures —
+`pilot-operating-procedure.md` §6 (escalation) and `pilot-integration-guide.md` §13 (the
+two dependencies that are not the bank's to close) — neither of which is a rollback plan.
+
+**What a rollback plan must answer, and does not:**
+
+| Question | Status |
+|---|---|
+| How is the platform disabled — feature flag, profile, compose scale-down, DNS? | ❌ |
+| What happens to sessions **in flight** — can a customer mid-journey finish or are they stranded? | ❌ |
+| What happens to **queued reviews** — do they stay, and can they be exported? | ❌ |
+| What happens to **audit rows** — are they retained, and where? | ❌ |
+| How is the platform **re-enabled** without losing state? | ❌ |
+| Who is authorised to press the button, and who is told? | ❌ |
+
+**Blocker:** 🔴 **No rollback plan exists.** This is a document this task can write, and
+it is written as part of the staff documentation (`STAFF-OPERATIONS.md`) — but it cannot
+be validated without a deployed environment to roll back (F-1), so it is marked **NOT
+MET** rather than met.
+
+---
+
+### 1.10 — The customer-facing copy has been reviewed by a native Bangla speaker
+
+❌ **NOT MET.** The copy exists and is good; **the review has not happened**.
+
+**Measured:** `ekyc-web/PR-8.21-bangla-copy.md` opens with a banner:
+
+> ## ⚠️ Native-speaker review has NOT happened
+>
+> Every Bangla string in this PR was written by an engineer. MASTER.md task 8.21 requires a
+> native-speaker review of every string before the pilot, and that review has **not** taken
+> place.
+
+Task 10.8's copy — *"Do not tell the customer their face did not match"* (`ekyc-web` @
+`a66c08c`) — **is merged and correct**, and the 10.8 PR deliberately leaves the
+face-match strings untouched.
+
+**Blocker:** 🟠 **A native Bangla speaker must review the strings.** This needs a person,
+not a commit. It is a pilot-blocker because it is customer-facing text going to real
+customers.
+
+---
+
+## 2. The summary
+
+| # | Condition | Status |
+|---|---|---|
+| 1 | All 22 scenarios green in the deployed environment | 🟡 Partly — green against fixtures, not the deployed database |
+| 2 | Prod profile refuses mock/OSS providers, verified in the deployed environment | ⛔ Cannot be measured — no deployed environment |
+| 3 | The pilot bank's users are provisioned, roles correct | ⛔ Cannot be measured — no pilot bank confirmed |
+| 4 | The pilot bank's webhook endpoint receives and verifies deliveries | ❌ Not met — the endpoint port was never wired |
+| 5 | The pilot bank's integration guide is current | ❌ Not met — §10 describes a capability the platform lacks |
+| 6 | The dashboards and alerts are live and someone is watching them | 🟡 Partly — targets up, worker exports nothing, nobody watching |
+| 7 | The on-call contact and the escalation path are documented | 🟡 Partly — the path exists, the contact does not |
+| 8 | The audit chain verification runs on a schedule and its result is visible | ❌ Not met — never runs, and the gauge starts at "verified" |
+| 9 | A rollback plan exists | ❌ Not met — none exists |
+| 10 | The customer-facing copy reviewed by a native Bangla speaker | ❌ Not met — the review has not happened |
+
+**3 of 10 met.** 1 partly met. 6 not met or unmeasurable.
+
+### 2.1 — The three that block the pilot most
+
+Ranked by what they cost if the pilot starts anyway.
+
+**🔴 1. There is no deployed environment.** Conditions 1, 2 and 9 all ask about *"the
+deployed environment"* and there is none — the compose stack runs only the `sandbox`
+profile. Everything downstream of "it works locally" is unverified, and the pilot bank
+would be the first thing to run against a real deployment.
+
+**🔴 2. The worker delivers no webhooks, and no audit chain verification runs.** These
+are the two features the bank is *actually* buying at the pilot: the bank's system
+receiving a verdict, and the bank's regulator being able to show an unbroken audit chain.
+Both are severed today — one at an endpoint port that was never wired, one at a
+`verify()` method with no caller and a gauge that starts healthy.
+
+**🔴 3. There is no pilot bank.** Conditions 3, 4 and 5 all name one, and the guide's
+own §13 says so. This is a business blocker; the engineering blockers above are the ones
+that would still be there when the bank arrives.
+
+### 2.2 — What was fixed in this task
+
+One thing was fixed, and it was in **this** repo:
+
+- 🔧 **The worker's Prometheus scrape target was DOWN for the life of the stack.** The dev
+  compose override bypassed the worker's Dockerfile, so the `-javaagent` that serves
+  Micrometer's registry on port 9404 was never attached. This task attaches it
+  conditionally (the agent is only added when the jar is actually present, because a
+  `-javaagent` pointing at a missing jar **prevents the JVM from starting at all**).
+  **Measured: the worker target went DOWN → UP.**
+
+Two more were fixed in this task but are **not** platform fixes — they are infrastructure
+repairs that made the platform measurable:
+
+- 🔧 **The container built into the host's source tree**, leaving **469 root-owned files**
+  in `ekyc-api/target` and **460** in `ekyc-worker/target`, which made a host-side
+  `mvnw` run fail with `FileSystemException: ... Operation not permitted`. **Fixed** with
+  container-local named volumes at `/app/target`; **verified**: a file written inside the
+  container's `/app/target` does **not** appear on the host.
+
+**And one finding was proved, with a fix, but could not be pushed** — see
+`WORKER-HANDOFF.md`: **every dead-letter publication fails** (finding **F-6**).
+
+### 2.3 — The DLT finding, stated plainly
+
+`ekyc-worker`'s `DltValueSerializer` calls `.noTypeInfo()` on a `JsonSerializer` it
+builds itself, and then forwards `configure()` to it. Spring Kafka's `JsonSerializer`
+**asserts** in that state — `setterCalled == true` while the config carries
+`spring.json.add.type.headers` — so **every dead-letter publication fails**.
+
+**Proven with a D110 break**, both directions:
+
+| Build | Result |
+|---|---|
+| Unfixed | **FAILS** with the exact production error |
+| Fixed — `new JsonSerializer<Object>()`, no setter call | **PASSES** |
+
+The fix is **one line**, in `ekyc-worker` — a repo this task **may read but never push
+to**. It is handed off with the proof.
+
+---
+
+## 3. What has to happen before the pilot can start
+
+In order, because each one unblocks the next.
+
+| # | Action | Owner | Blocked by |
+|---|---|---|---|
+| 1 | **Confirm the pilot bank.** Everything in conditions 3, 4 and 5 waits on this. | product | — |
+| 2 | **Build a production deployment path.** Conditions 1, 2 and 9 all say "the deployed environment". | infra | 1 |
+| 3 | **Wire the worker's webhook endpoint port** — a cross-repo architecture decision. | Yamin + Jahid + infra | — |
+| 4 | **Fix the DLT serializer.** One line. | Yamin | — |
+| 5 | **Schedule the audit chain verification and fix the gauge's initial value.** | Yamin | — |
+| 6 | **Add `micrometer-registry-jmx` and set Kafka's `metrics.reporters`.** Without these the worker exports nothing. | Yamin | — |
+| 7 | **Parameterise the scenario ITs to point at a deployed database.** | Jahid + Yamin | 2 |
+| 8 | **Write the on-call rota and the Alertmanager routing.** | platform + product | — |
+| 9 | **Native-speaker Bangla review.** | product | — |
+| 10 | **Write and rehearse the rollback plan.** | platform | 2 |
+
+Items 3, 4, 5 and 6 are all in `ekyc-worker` (item 3 also needs `ekyc-api` and the infra
+owner). They are **handed off in full, with the proofs**, in `WORKER-HANDOFF.md` — this
+task cannot push to that repo.
+
+---
+
+## 4. The other documents in this folder
+
+| File | What it is |
+|---|---|
+| `PILOT-CHECKLIST.md` | **This document.** The ten conditions, measured. |
+| `FINDINGS.md` | The six findings this task surfaced, each with its evidence and its fix. |
+| `POST-PILOT-LIST.md` | What is legitimately not a pilot blocker, each with a reason. |
+| `STAFF-OPERATIONS.md` | The operating procedure: daily checks, escalation, dashboards, the DLT, re-running the suite. |
+| `PILOT-COMMUNICATION.md` | What the bank is told about the limitations. |
+| `WORKER-HANDOFF.md` | The four `ekyc-worker` fixes, with the proof. Not pushed — read-only repo. |

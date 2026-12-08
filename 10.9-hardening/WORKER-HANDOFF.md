@@ -1,0 +1,595 @@
+# Task 10.9 — the `ekyc-worker` handoff
+
+**Owner:** Yamin · **Written by:** task 10.9 · **Date:** 08 Dec 2026
+
+---
+
+## 0. Why this document exists, and why nothing here is merged
+
+**MASTER.md:565-570 assigns one owner per repo, and `ekyc-worker` is not this task's:**
+
+| Repo | Owner | Instruction |
+|---|---|---|
+| `ekyc-api` | Jahid | *"Read the OpenAPI spec. Never push."* |
+| `ekyc-worker` | Yamin | *"**Read** only. Never push."* |
+| `ekyc-web` | Yamin | *"**Read** only. Never push."* |
+| `ekyc-platform-infra` | Jahid | **owned — pushable** |
+
+**Task 10.9 lives in `ekyc-platform-infra`.** It may read the worker and it may **not**
+push to it.
+
+**Four of the six findings this task surfaced are in `ekyc-worker`.** This document hands
+them over: each one with its **evidence**, its **fix**, and — where the fix was a code
+change — the **proof that the fix works**, obtained by breaking the code and watching a
+test go red (**D110**).
+
+**The fix for F-6 is one line. It is proven. It is not applied, and applying it is a
+one-line change to `DltValueSerializer`.**
+
+### 0.1 — Why the fix is not simply applied
+
+Because **applying it here would be invisible**, and invisible is not the same as done.
+
+**This task cannot push to `ekyc-worker`.** A fix written into the worker's source tree
+by this task would either (a) sit as an uncommitted local change that is lost, or (b) be
+pushed by someone else without the context, without the proof, and without the D110
+observation that makes it safe to review.
+
+**A fix that is proved but not merged is not a fix — it is a finding with a head start.**
+So each item below is recorded as **OPEN, PROVEN, HANDED OFF**, and the pilot checklist
+carries it as a blocker. Nothing has been quietly closed.
+
+### 0.2 — The order the fixes should be applied in
+
+| Order | Item | Why this order |
+|---|---|---|
+| **1** | **F-6** — the DLT serializer | One line. The DLT is the platform's last line of defence, and today it cannot write to it. Nothing else matters while messages are being lost silently. |
+| **2** | **F-4** — schedule the audit chain verification, fix the gauge's initial value | Two small changes. The audit chain is a compliance control, and its gauge currently reports healthy without having been checked. |
+| **3** | **F-3** — add `micrometer-registry-jmx`, set Kafka's `metrics.reporters` | Two lines. Without this, the DLT and the audit-chain state are invisible — which makes F-4's fix unverifiable and F-6's failure undiagnosable. **Do this third, and you can see the first two working.** |
+| **4** | **F-5** — wire the webhook endpoint port | **This one is not a code fix.** It is an architecture decision, and it needs the api owner and the infra owner as well. See §5. |
+
+---
+
+## 1. F-6 — every dead-letter publication fails
+
+**Severity:** HIGH · **Pilot blocker** · **Fix:** one line · **Proven both ways**
+
+### 1.1 — The defect
+
+`src/main/java/com/ekyc/worker/config/DltValueSerializer.java`:
+
+```java
+public DltValueSerializer() {
+    this.jsonSerializer = new JsonSerializer<Object>().noTypeInfo();   // <-- the defect
+}
+
+@Override
+public void configure(Map<String, ?> configs, boolean isKey) {
+    jsonSerializer.configure(configs, isKey);
+}
+```
+
+### 1.2 — Why it fails
+
+**Spring Kafka's `JsonSerializer.configure()` asserts in a state this class creates.**
+
+The assertion fires when **both** of these hold:
+
+| Condition | Held here? | Evidence |
+|---|---|---|
+| `setterCalled == true` | ✅ **Yes** | `.noTypeInfo()` is a **setter method**, and it sets `setterCalled = true` |
+| the config contains `spring.json.add.type.headers` **or** `spring.json.type.mapping` | ✅ **Yes** | `src/main/resources/application.yml:80` — `spring.json.add.type.headers: false` |
+
+**The config key's *value* is `false`, but the assertion checks for the key's
+*presence*.** A config that says "do not add type headers" is exactly the config that
+tells `JsonSerializer` to behave normally — and it is the config whose presence trips the
+assertion.
+
+**So every dead-letter publication throws, and the message that has exhausted its retries
+is never parked.** It is **lost**.
+
+### 1.3 — Why the ordinary event path is unaffected
+
+**This is the part that makes the defect easy to miss**, because the same idiom appears
+in the working path.
+
+| | `EventPublisherConfig:67` | `DltValueSerializer:56` |
+|---|---|---|
+| The `JsonSerializer` instance | Spring Boot's **auto-configured** one | **Its own**, built in the constructor |
+| `.noTypeInfo()` called on it? | ✅ Yes | ✅ Yes |
+| `setterCalled` afterwards | **`false`** — Boot's instance never had a setter called | **`true`** — the setter *was* called |
+| `configure()` may apply the config? | ✅ Yes | ❌ **No — the assertion fires** |
+
+**Same idiom, different outcome**, because the *instance* is different. The event path
+works. The DLT path does not.
+
+### 1.4 — The fix
+
+**Remove the setter call:**
+
+```java
+public DltValueSerializer() {
+    this.jsonSerializer = new JsonSerializer<Object>();
+}
+```
+
+**That is the whole fix.** With no setter called, `setterCalled` stays `false`, and
+`configure()` is then permitted to apply `spring.json.add.type.headers` — which is what
+the worker's config asks for.
+
+**The `byte[]` behaviour is unaffected.** `DltValueSerializer.serialize()` handles the
+`byte[]` case itself, before the JSON serializer is involved:
+
+```java
+if (data instanceof byte[] raw) {
+    return raw;
+}
+```
+
+So the class's actual purpose — *writing the failed message's bytes verbatim so an
+operator can read them* — is untouched by this change.
+
+### 1.5 — The proof (D110, both directions)
+
+**A probe test was built against both variants and run.**
+
+| Build | Result |
+|---|---|
+| **Unfixed** (`.noTypeInfo()`) | ❌ **FAILS** — with the exact production error |
+| **Fixed** (`new JsonSerializer<Object>()`, no setter call) | ✅ **PASSES** |
+
+**This is the D110 discipline applied in both directions** — not just "the fix makes the
+test pass", but "**the unfixed code makes the test fail, with the real error**". A fix
+that only shows green is not proven.
+
+### 1.6 — How to verify it in the repo
+
+**Add the regression test to the worker.** The shape of it:
+
+```java
+@Test
+void theDltSerializerCanBeConfigured() {
+    // The exact config the worker's application.yml carries.
+    Map<String, Object> config = Map.of("spring.json.add.type.headers", false);
+
+    DltValueSerializer serializer = new DltValueSerializer();
+    serializer.configure(config, false);   // must NOT throw
+
+    serializer.close();
+}
+```
+
+**And prove the test is load-bearing** — change the constructor back to `.noTypeInfo()`
+and confirm the test goes red. **A test that has never been seen to fail is not a test**
+(`feedback_d110_control_case`).
+
+### 1.7 — What it costs the platform until it is merged
+
+- 🔴 A message that has exhausted its retries **cannot be parked**. It is **lost**.
+- 🔴 The `DeadLetterMessagePresent` alert watches `increase(ekyc_dlt_messages_total[5m]) > 0`
+  — and **no DLT message can be written**, so the alert **cannot fire**.
+- 🔴 The staff operations manual's DLT section tells an operator to read the dead-lettered
+  payload and replay it. 🔴 **Today that instruction describes an action that cannot be
+  performed.**
+
+---
+
+## 2. F-4 — the audit chain is never verified, and its gauge reports healthy
+
+**Severity:** HIGH · **Pilot blocker** · **Fix:** two small changes
+
+### 2.1 — The defect, in two parts
+
+**Part A — nothing calls the verification.**
+
+`src/main/java/com/ekyc/worker/audit/AuditService.java` has a `verify(...)` method that
+sets the gauge. **It has no caller in main source.**
+
+```bash
+$ grep -rn "\.verify(" src/main/java/
+# (no output)
+```
+
+The worker has **5** `@Scheduled` jobs. **None of them verifies the chain.**
+
+**Part B — the gauge starts healthy.**
+
+`src/main/java/com/ekyc/worker/observability/WorkerMetrics.java:106`:
+
+```java
+private final AtomicLong auditChainVerified = new AtomicLong(1);
+```
+
+**The initial value is `1` — "verified".** So a chain that has **never been verified**
+reports **verified**. `AuditChainVerificationFailed` therefore **can never fire**.
+
+**Part B is the worse half.** Part A means the platform does not check. Part B means the
+platform **claims it checked**.
+
+### 2.2 — Why this matters more than a missing feature
+
+**The audit chain is the platform's central compliance claim.** The bank's regulator is
+expected to be able to show an unbroken trail of what the platform did and to whom.
+
+**The check itself is sound and proven.** `verifyChain` performs the five-point
+verification — **payload hash, row hash, link, gap, genesis** — and 10.7 ran it against
+**125 real audit rows across three tenants**, asserting **1 genesis row and 0 broken
+links**.
+
+**So the code that verifies the chain works. Nobody calls it, and the gauge that would
+report the result starts at "fine".**
+
+### 2.3 — The fix
+
+**Two changes.**
+
+**Change A — schedule it.** Add a `@Scheduled` job that calls the existing verification.
+**Follow the pattern of the worker's other five scheduled jobs** — read them before
+writing this one, and match their error handling.
+
+**Change B — the gauge must not start at "verified".**
+
+```java
+// BEFORE — a chain that has never been checked reports healthy.
+private final AtomicLong auditChainVerified = new AtomicLong(1);
+
+// AFTER — "not yet verified" is not "verified".
+private final AtomicLong auditChainVerified = new AtomicLong(0);
+```
+
+**Change B is the one that matters**, and it is the D160 shape: **a guard that can never
+fire is not a guard.** With the initial value at `0`, the alert
+`AuditChainVerificationFailed` (`expr: ekyc:audit_chain_verified == 0`) becomes able to
+fire — and it will fire **until the first successful verification**, which is the correct
+behaviour: *"the chain has not been verified yet"* is a true statement, and the operator
+needs to know it.
+
+**Note the interaction with F-3.** Until the worker exports metrics (F-3), the gauge is
+not exported either, so the alert still cannot fire. **Do F-3 after F-4**, so that F-4's
+fix is observable.
+
+### 2.4 — How to verify it
+
+1. **Schedule it, and let it run.** The gauge should move from `0` to `1` after the first
+   successful verification.
+2. **Break the chain and watch it go red.** That is the D110 break, and it must be run:
+   alter one audit row's contents so its hash no longer matches, run the verification, and
+   confirm the gauge goes to `0` and the alert's expression becomes true. **Then restore
+   the row and confirm it returns to `1`.**
+3. **Confirm the empty-branch problem does not recur.** A verification that **throws**
+   must leave the gauge at `0`, not leave it at its previous value. **A verification that
+   fails silently is the D160 shape again** — it would leave the gauge reading `1` from
+   the last good run.
+
+### 2.5 — What it costs the platform until it is merged
+
+- 🔴 **The audit chain is assumed, not checked.** Nothing verifies it on a schedule, so a
+  break is discovered only if somebody asks for a verification.
+- 🔴 **The gauge lies.** `ekyc_audit_chain_verified == 1` means *"no scheduled check has
+  failed"*, not *"the chain verified"*.
+- 🔴 **The alert's runbook prescribes an impossible action.** The rule for
+  `AuditChainVerificationFailed` says *"Run the audit chain verification and find the row
+  that breaks it."* **There is no route, no CLI and no scheduled job that runs it.** A
+  critical alert whose runbook cannot be followed teaches the operator that the alert is
+  a false alarm — **which is worse than no alert.**
+
+---
+
+## 3. F-3 — the worker JVM registers no Micrometer or Kafka MBeans
+
+**Severity:** HIGH · **Pilot blocker** (as the cause of F-2) · **Fix:** two lines
+
+### 3.1 — The defect
+
+**Measured, by a `MBeanDump` program compiled and run inside the live worker JVM:**
+**27 MBeans registered, every one of them JDK-internal.** **No `micrometer.*`. No
+`kafka.*`.**
+
+### 3.2 — The two causes
+
+**Cause A — `micrometer-registry-jmx` is not a dependency.**
+
+`ekyc-worker/pom.xml` has:
+
+| Dependency | Present? | Line |
+|---|---|---|
+| `micrometer-registry-prometheus` | ✅ Yes | ~140 |
+| `spring-boot-starter-actuator` | ✅ Yes | ~111 |
+| **`micrometer-registry-jmx`** | ❌ **No** | — |
+
+**Cause B — Kafka's `metrics.reporters` is empty.**
+
+In Kafka 3.x the JMX reporter is **not** enabled by default; it must be listed explicitly.
+The worker's Kafka config is built from `kafkaProperties.buildConsumerProperties()` /
+`buildProducerProperties()`, and **`metrics.reporters` is not among the properties set.**
+
+### 3.3 — The fix
+
+**Add the dependency:**
+
+```xml
+<dependency>
+    <groupId>io.micrometer</groupId>
+    <artifactId>micrometer-registry-jmx</artifactId>
+</dependency>
+```
+
+**And set Kafka's reporter.** The property is a **comma-separated list of class names**, so
+it is set as a single string:
+
+```java
+props.put("metric.reporters", "org.apache.kafka.common.metrics.jmx.JmxReporter");
+```
+
+> **Watch the property name.** Kafka 3.x reads **`metric.reporters`** — singular
+> `metric`, plural `reporters`. It is not `metrics.reporters`. **Both spellings were
+> tried during this task's investigation, and neither alone changed the outcome** — which
+> is what identified the missing dependency as the primary cause.
+
+### 3.4 — What was ruled out, so the fix is not a guess
+
+**The hypothesis that the JMX exporter's config was filtering the metrics out was tested
+directly**: an **unfiltered** exporter config was run against the same worker, and it still
+returned **44 families** with `cached_beans = 0`. **The filter is not the blocker.**
+
+**Four separate attempts** to set `metric.reporters` (flat YAML key, YAML bracket
+notation, and a direct `props.put` in **both** the consumer and the producer factories)
+all failed to produce Kafka MBeans. Combined with the unfiltered-exporter control, that
+establishes the missing dependency as the primary cause and `metric.reporters` as the
+secondary one.
+
+**One discarded hypothesis worth recording, because it cost time.** Spring Boot 3.5's
+`JmxMetricsExportAutoConfiguration` **already auto-registers a bean named
+`jmxMeterRegistry`**:
+
+```
+BeanDefinitionOverrideException: Invalid bean definition with name 'jmxMeterRegistry'
+  ... could not be registered
+```
+
+So **the JMX registry was never the missing piece** — the *dependency* was. Had a manual
+registry been needed, the construction is:
+
+```java
+new JmxMeterRegistry(JmxConfig.DEFAULT, io.micrometer.core.instrument.Clock.SYSTEM)
+```
+
+— the class is `io.micrometer.jmx.JmxMeterRegistry` (**not**
+`io.micrometer.core.instrument.jmx`), and the clock is **Micrometer's** `Clock`, not
+`java.time.Clock`.
+
+### 3.5 — How to verify it
+
+1. **Restart the worker** with the dependency added.
+2. **Check the exporter directly:**
+   ```bash
+   docker exec ekyc-worker wget -qO- http://localhost:9404/metrics | grep -c '^ekyc_'
+   ```
+   **Before:** `0`. **After:** a non-zero count, and `ekyc_audit_chain_verified` present
+   **only if F-4 has been applied too** — which is why the order in §0.2 matters.
+3. **Check the Kafka MBeans:**
+   ```bash
+   docker exec ekyc-worker wget -qO- http://localhost:9404/metrics | grep '^kafka_'
+   ```
+4. **Check `jmx_scrape_cached_beans`** — it should become non-zero. It was `0` throughout
+   this task's investigation, which was the tell that the worker JVM had no MBeans of its
+   own to serve.
+
+### 3.6 — What it costs the platform until it is merged
+
+🔴 **The worker exports no platform metrics**, so:
+
+- `ekyc_dlt_messages_total` and `ekyc_dlt_depth` are absent → the DLT alert cannot fire.
+- `ekyc_audit_chain_verified` is absent → the audit-chain alert cannot fire.
+- The outbox backlog metrics are absent → the two outbox alerts cannot fire.
+- **Four of the eleven Prometheus alert rules cannot fire** — and they are the four that
+  matter most for the pilot.
+- 🔴 **The `ekyc-the-worker` and `ekyc-the-audit-chain` Grafana dashboards show "no
+  data".**
+
+---
+
+## 4. The infra half of F-2 — the worker's scrape target was DOWN — ✅ **FIXED IN `ekyc-platform-infra`**
+
+**Severity:** HIGH · **Status: FIXED, and verified** · **This is the one fix in this
+document that is already merged-able** — it is in `ekyc-platform-infra`, which this task
+owns, and it is committed with this task's artefacts.
+
+### 4.1 — The defect
+
+**The `worker` scrape target had been DOWN for the life of the stack.**
+`prometheus/prometheus.yml` even documents it:
+
+> *"The exporter is OPTIONAL in the local stack: if the worker was started without
+> -javaagent, this target is DOWN and the worker panels show 'no data'. That is honest —
+> the metric genuinely is not there."*
+
+**The cause.** The dev compose override starts the worker with
+`exec ./mvnw spring-boot:run`, which **bypasses the worker's own `Dockerfile`** — and the
+Dockerfile is what attaches the `-javaagent:/opt/jmx-exporter/jmx_exporter.jar` flag.
+**So the agent was never attached in the dev stack.**
+
+### 4.2 — The fix
+
+**In `ekyc-platform-infra/docker-compose.override.yml`, the worker's `command:` now
+attaches the agent — conditionally:**
+
+```yaml
+command:
+  - sh
+  - -c
+  - |
+    if [ ! -f /opt/jmx-exporter/jmx_exporter.jar ]; then
+      echo "Fetching the Prometheus JMX exporter (0.20.0)..."
+      # wget, not curl: the temurin:21-jdk-alpine image has wget and does NOT
+      # have curl. Measured on 08 Dec 2026 — "sh: curl: not found".
+      wget -q -O /opt/jmx-exporter/jmx_exporter.jar \
+        "https://repo1.maven.org/maven2/io/prometheus/jmx/jmx_prometheus_javaagent/0.20.0/jmx_prometheus_javaagent-0.20.0.jar" \
+        || { rm -f /opt/jmx-exporter/jmx_exporter.jar; echo "WARN: could not fetch the JMX exporter; this worker will export no metrics to Prometheus"; }
+    fi
+    if [ -f /opt/jmx-exporter/jmx_exporter.jar ]; then
+      export MAVEN_OPTS="-javaagent:/opt/jmx-exporter/jmx_exporter.jar=9404:/opt/jmx-exporter/jmx-exporter.yml $MAVEN_OPTS"
+      echo "The Prometheus JMX exporter is attached on port 9404."
+    fi
+    exec ./mvnw spring-boot:run
+```
+
+**The conditional is load-bearing, not decoration.** A `-javaagent` flag pointing at a
+missing jar **prevents the JVM from starting at all** — measured: *"Error opening zip
+file or JAR manifest missing : /opt/jmx-exporter/jmx_exporter.jar"*, and the worker died
+on arrival. **The agent is attached only when the jar is actually present**, which is the
+same rule the worker's own Dockerfile follows.
+
+### 4.3 — The measured result
+
+| Prometheus target | Before | After |
+|---|---|---|
+| `api` | UP | **UP** |
+| `postgres` | UP | **UP** |
+| `worker` | **DOWN** | **UP** |
+
+**But "UP" is not "has data."** With the agent attached the exporter serves **44
+JVM-only metric families** and `jmx_scrape_cached_beans = 0`. **The worker still exports
+no platform metrics** — because that is F-3, above.
+
+### 4.4 — The other infra fix in this task, for completeness
+
+**The container built into the host's source tree**, leaving **469 root-owned files** in
+`ekyc-api/target` and **460** in `ekyc-worker/target`, which made a host-side `mvnw` run
+fail with:
+
+```
+copying .../V7__grant_publisher_outbox.sql failed with
+FileSystemException: ... Operation not permitted
+```
+
+**`chown` fails on that host** — there is no `CAP_CHOWN`. The fix is named volumes
+`api-target` and `worker-target` mounted at `/app/target`, so the container's build
+products land in the container's own volume. **Verified:** a file written to
+`/app/target` *inside* the container does **not** appear on the host.
+
+---
+
+## 5. F-5 — the worker delivers no webhooks
+
+**Severity:** HIGH · **Pilot blocker** · **Status: NOT A CODE FIX — an architecture decision**
+
+### 5.1 — The situation, stated accurately
+
+**`DefaultWebhookEndpointSource` returns nothing:**
+
+```java
+public List<WebhookEndpoint> endpointsFor(UUID clientId, WebhookEventType eventType) {
+    return List.of();
+}
+public Optional<WebhookEndpoint> endpointById(UUID clientId, UUID endpointId) {
+    return Optional.empty();
+}
+```
+
+**But this is not a forgotten stub.** The worker's own javadoc explains it, and **the
+reasoning is correct**:
+
+> *"**WHY THIS IS A PORT AND NOT A TABLE READ.** The endpoint configuration lives in
+> `client.webhook_endpoints`, in the API's `client` schema. **The worker has no grant on
+> `client`** — that is the boundary the platform's architecture draws, and it is
+> deliberate: the worker owns nine capability schemas and shares `shared` with the API, and
+> it reaches the API's data only through ports. So the lookup is a port, and its default
+> answers in the SAFE direction: `DefaultWebhookEndpointSource` reports NO endpoints. A
+> worker with no endpoint configuration wired in delivers nothing — and 'delivered nothing'
+> is a recoverable, visible fact, whereas delivering a verdict to the wrong URL is not."*
+
+**And the endpoint table exists** — `client.webhook_endpoints`, created by
+`ekyc-api/src/main/resources/db/migration/client/V8__create_webhook_endpoints.sql`, with
+`client_id`, `url`, `secret_hash`, `events`, `status`, RLS enabled and forced, and a
+`GRANT ... TO ekyc_client_app`. The deployed database confirms the table is present.
+
+**So: the architecture is right, the fail-closed default is right, and the port was never
+wired to anything.**
+
+### 5.2 — Why it is not a one-line fix
+
+**For the worker to learn a tenant's endpoint, it needs one of three things — and two of
+them cross the platform's schema boundary.**
+
+| Option | What it is | Blast radius |
+|---|---|---|
+| **A — Grant the worker `SELECT` on `client.webhook_endpoints`** | The worker reads the endpoint rows directly | **Crosses the boundary the architecture draws.** The worker would need access to the API's `client` schema, and it would need the **plaintext signing secret** — which the table deliberately does not hold. `V8`'s header is explicit: *"the hash here is NOT the security boundary. The boundary is the ENCRYPTED secret in the secret store, which is what the platform signs with."* **So this option needs the secret store as well as the grant.** |
+| **B — An API route that serves the tenant's endpoints to the worker** | The worker calls the api | Adds a route to `ekyc-api` and an inter-service call to the worker. **Needs a service credential, and the secret must still come from the secret store.** |
+| **C — The worker learns its endpoints from a shared schema the api writes to** | The api publishes endpoints; the worker subscribes | **The largest change** — it moves endpoint configuration across the boundary via the event path, and it puts tenant configuration on a bus. |
+
+**Option A is the smallest and the one the platform's existing pattern points at** — the
+project already grants worker roles that own a function (`ekyc_webhook_service`,
+`ekyc_webhook_discovery`; see `ekyc-platform-infra/PR-9.7-webhook-service-grant.md`). But
+**the secret half must be solved too**, and that is a separate decision about the secret
+store.
+
+### 5.3 — What is needed to decide this
+
+**Three questions, and they need the api owner and the infra owner, not just the worker
+owner:**
+
+1. **Where does the signing secret live?** The table holds a hash. The platform signs with
+   plaintext. **Where is the plaintext, and how does the worker reach it?** This is the
+   blocking question — it is not answered by a grant.
+2. **Which option's blast radius is acceptable?** A, B or C above.
+3. **Does the api need to be up for the worker to deliver?** Under A, no. Under B, yes —
+   **which means a webhook delivery now depends on the api's availability**, a coupling
+   the platform does not currently have.
+
+### 5.4 — Why scenario #13 did not catch this
+
+**MASTER.md scenario #13 — "a webhook with a bad signature is rejected" — passes.** It
+drives the *delivery* code with a *supplied* endpoint, so it proves the signature
+verification works. **It cannot catch a source that supplies no endpoint, because the
+test supplies its own.**
+
+**The test was never wrong; it was narrower than the condition.** A webhook delivery test
+that goes through the real endpoint source would have caught it.
+
+### 5.5 — What it costs the platform until it is decided
+
+🔴 **The platform delivers no webhooks.** The bank's system receives no verdicts. The
+integration guide's §10 — a worked receiver, the signature verification explained — is
+**correct documentation of a capability the platform does not have**, and the staff
+operations manual's answer to *"we never received your webhook"* is *"the platform never
+sent anything"* (§2.4 there).
+
+---
+
+## 6. The summary
+
+| # | Finding | Severity | Fix | Where | Proven? | Status |
+|---|---|---|---|---|---|---|
+| **F-6** | Every DLT publication fails | HIGH | **One line** — drop `.noTypeInfo()` | `ekyc-worker` | ✅ **Both directions** | **OPEN — handed off** |
+| **F-4** | The audit chain is never verified; the gauge starts healthy | HIGH | **Schedule it + initial value `1`→`0`** | `ekyc-worker` | — | **OPEN — handed off** |
+| **F-3** | No Micrometer or Kafka MBeans | HIGH | **A dependency + one property** | `ekyc-worker` | — | **OPEN — handed off** |
+| **F-5** | No webhooks delivered | HIGH | **An architecture decision** | `ekyc-worker` + `ekyc-api` + infra | — | **OPEN — decision request** |
+| **F-2** | The worker's scrape target was DOWN | HIGH | **Attach the `-javaagent` conditionally** | ✅ **`ekyc-platform-infra`** | ✅ **Measured DOWN → UP** | ✅ **FIXED** |
+
+**Four fixes for `ekyc-worker` — none of which this task may push — and one fix for
+`ekyc-platform-infra`, which it may.**
+
+### 6.1 — The two rules these findings share
+
+**Rule 1 — a guard that can never fire is not a guard.** F-4's gauge starts at `1`
+("verified") and F-4's verification has no caller; the alert exists and cannot fire; and
+the alert's runbook prescribes an action nobody can perform. **All three are the same
+defect seen from three angles.**
+
+**Rule 2 — a fix that is proved but not merged is not a fix.** Which is why everything
+above is recorded as OPEN and why the pilot checklist carries it as a blocker. **Nothing
+here was quietly closed, and nothing here was pushed to a repo this task does not own.**
+
+---
+
+## 7. Related documents
+
+| File | What it is |
+|---|---|
+| `PILOT-CHECKLIST.md` | The ten conditions, each measured. |
+| `FINDINGS.md` | The six findings, each with evidence, status and fix. |
+| `POST-PILOT-LIST.md` | What is legitimately not a pilot blocker, each with a reason. |
+| `STAFF-OPERATIONS.md` | The operating procedure. |
+| `PILOT-COMMUNICATION.md` | What the bank is told. |
+| `WORKER-HANDOFF.md` | **This document.** |

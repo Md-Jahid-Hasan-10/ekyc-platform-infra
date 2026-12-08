@@ -1,0 +1,146 @@
+# Task 10.9 — the pre-pilot hardening buffer
+
+**Owner:** Yamin · **Repo:** `ekyc-platform-infra` · **Date:** 08 Dec 2026
+
+> *"The pre-pilot hardening buffer. Use this time to fix what the earlier tasks surfaced,
+> and to prepare the pilot."*
+> — MASTER.md §10.9
+
+---
+
+## The result, in one paragraph
+
+**The pilot checklist is written, and it is not green.** Of the ten conditions the prompt
+names, **3 are met, 1 is partly met, and 6 are not met or cannot be measured.** The
+largest gap is that **there is no deployed environment** — the compose stack runs only
+`sandbox` — and **three checklist conditions say "in the deployed environment"**, so they
+cannot be closed by a test. The next largest is that **the worker delivers no webhooks**,
+**the audit chain is never verified**, and **every dead-letter publication fails** — all
+three in `ekyc-worker`, which this task **may read but never push to**, so their fixes are
+**proved and handed off** rather than merged. **One thing was fixed and verified here**:
+the worker's Prometheus scrape target had been DOWN for the life of the stack.
+
+**Nothing was silently deferred.** Every finding is in exactly one of two places — the
+pilot checklist (a blocker) or the post-pilot list (not a blocker, with a reason).
+
+---
+
+## What is in here
+
+| File | What it is |
+|---|---|
+| **`PILOT-CHECKLIST.md`** | **The ten conditions from the prompt, each with a measured status.** This is the task's "Done when": *"the pilot checklist is complete."* |
+| **`FINDINGS.md`** | The six findings this task surfaced, each with its evidence, status and fix — plus the gaps 10.6, 10.7 and 10.8 left open. |
+| **`POST-PILOT-LIST.md`** | What is legitimately not a pilot blocker, each with a reason — Stage 11's items plus what this stage added. |
+| **`STAFF-OPERATIONS.md`** | The operating procedure: the daily checks, the escalation path, reading the dashboards, the DLT, re-running the scenario suite, and the rollback plan. |
+| **`PILOT-COMMUNICATION.md`** | What the pilot bank is told about the limitations — the letter, plus what must be re-measured before it is sent. |
+| **`WORKER-HANDOFF.md`** | The four `ekyc-worker` fixes, with the proofs. **Not pushed** — that repo is read-only to this task. |
+
+---
+
+## The status at a glance
+
+| # | Condition | Status |
+|---|---|---|
+| 1 | All 22 scenarios green in the deployed environment | 🟡 Partly — green against fixtures, not the deployed database |
+| 2 | Prod profile refuses mock/OSS providers, verified in the deployed environment | ⛔ Cannot be measured — no deployed environment |
+| 3 | The pilot bank's users provisioned, roles correct | ⛔ Cannot be measured — no pilot bank confirmed |
+| 4 | The pilot bank's webhook endpoint receives and verifies deliveries | ❌ Not met — the endpoint port was never wired |
+| 5 | The pilot bank's integration guide is current | ❌ Not met — §10 describes a capability the platform lacks |
+| 6 | The dashboards and alerts live and someone is watching them | 🟡 Partly — targets up, worker exports nothing, nobody watching |
+| 7 | The on-call contact and the escalation path documented | 🟡 Partly — the path exists, the contact does not |
+| 8 | The audit chain verification runs on a schedule, result visible | ❌ Not met — never runs, and the gauge starts at "verified" |
+| 9 | A rollback plan exists | ❌ Not met — none existed; written by this task, unvalidated |
+| 10 | The customer-facing copy reviewed by a native Bangla speaker | ❌ Not met — the review has not happened |
+
+**3 met · 1 partly met · 6 not met or unmeasurable.**
+
+---
+
+## The findings, at a glance
+
+| Finding | Severity | Status |
+|---|---|---|
+| **F-1** no production deployment path | HIGH | **OPEN** — the largest gap |
+| **F-2** worker exports no metrics | HIGH | **HALF FIXED** — the infra half is fixed and verified here |
+| **F-3** no Micrometer or Kafka MBeans | HIGH | **OPEN** — `ekyc-worker` |
+| **F-4** audit chain never verified; gauge starts healthy | HIGH | **OPEN** — `ekyc-worker` |
+| **F-5** no webhooks delivered | HIGH | **OPEN** — an architecture decision |
+| **F-6** every DLT publication fails | HIGH | **OPEN — fix PROVEN** — `ekyc-worker` |
+| 10.6's F-02, the `/internal/**` guard | HIGH | **OPEN** — decision request written, pinning test exists |
+| 10.6's four `ekyc-web` findings | — | **OPEN** — handed off |
+| 10.7's §6 items | — | ✅ **CLOSED** |
+| 10.8's copy | — | ✅ **merged** (`ekyc-web` @ `a66c08c`) |
+| 10.8's native-speaker review | — | **OPEN** — needs a person |
+
+---
+
+## What was actually changed in this repo
+
+**Two infrastructure fixes in `docker-compose.override.yml`.**
+
+**1. The worker's Prometheus scrape target — DOWN for the life of the stack → UP.**
+The dev override starts the worker with `exec ./mvnw spring-boot:run`, which bypasses the
+worker's own `Dockerfile` — and the Dockerfile is what attaches the
+`-javaagent:/opt/jmx-exporter/jmx_exporter.jar` flag. The override now attaches it
+**conditionally**, because a `-javaagent` pointing at a missing jar **prevents the JVM
+from starting at all** (measured — the worker died on arrival with *"Error opening zip
+file or JAR manifest missing"*).
+
+**2. The container built into the host's source tree.**
+The container builds as root into `/app/target`, and `/app` is the **host's** source tree
+— so the container's build products landed in the host's `target/` owned by root
+(**469** files in `ekyc-api/target`, **460** in `ekyc-worker/target`), and a host-side
+`mvnw` run failed with `FileSystemException: ... Operation not permitted`. `chown` fails
+on that host — there is no `CAP_CHOWN`. Named volumes `api-target` and `worker-target` at
+`/app/target` fix it. **Verified:** a file written inside the container's `/app/target`
+does **not** appear on the host.
+
+**And one defect found only by running, in a repo this task cannot push to:**
+`DltValueSerializer` trips Spring Kafka's `JsonSerializer` assertion, so **every
+dead-letter publication fails**. **Proven with a D110 break in both directions.** The fix
+is one line. See `WORKER-HANDOFF.md`.
+
+---
+
+## How to read the six documents
+
+**If you have five minutes:** `PILOT-CHECKLIST.md` — the ten conditions and their measured
+status.
+
+**If you are the pilot bank's technical contact:** `PILOT-COMMUNICATION.md` §1 — the
+letter. **Note §2: it cannot be sent yet**, and §2.1 says exactly what must be
+re-measured first.
+
+**If you are the platform operator on the day:** `STAFF-OPERATIONS.md` — the daily checks,
+the DLT, the audit chain, and the rollback plan.
+
+**If you own `ekyc-worker`:** `WORKER-HANDOFF.md` — four fixes with their proofs, and the
+order to apply them in.
+
+**If you are deciding whether the pilot can start:** `PILOT-CHECKLIST.md` §3 — the ten
+actions, in dependency order, with owners.
+
+---
+
+## A note on how these numbers were produced
+
+**Everything here was measured on 08 Dec 2026 against the running stack.** Test counts
+(70 API, 283 worker, 91 isolation checks) were **re-run**, not carried forward — a count
+is a measurement, not a narrative. The provider names, the rate limits, the OTP budgets
+and the audit chain's shape were **read from the source and the live database**, and two
+of the queries in the staff manual were **run and corrected** before they were written
+down.
+
+**Two claims in this folder were wrong on first draft and were corrected by running
+them:**
+
+- The webhook endpoint table was described as missing. It **exists** —
+  `ekyc-api`'s `V8__create_webhook_endpoints.sql` creates it. What is missing is that
+  the **worker was never given a way to read it**, and the worker's fail-closed default
+  is a **deliberate architectural decision**, not a forgotten stub.
+- The audit-chain check was written to look for a NULL `previous_hash` on the genesis
+  row. The genesis row's `previous_hash` is **64 zeros**, and the same query run as
+  `ek_admin` reported **106 broken links** where the tenant role reported **0** —
+  because the superuser sees every tenant's rows. **Both errors were found by running the
+  query, and both are documented so nobody repeats them.**

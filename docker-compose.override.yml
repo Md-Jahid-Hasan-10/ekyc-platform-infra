@@ -89,6 +89,28 @@ services:
       # artifact registry). If the contracts change, run `mvn clean install`
       # in ekyc-common-contracts and restart this container.
       - ${HOME}/.m2:/root/.m2:ro
+      # ---------------------------------------------------------------------------
+      # A CONTAINER-LOCAL BUILD DIRECTORY.
+      #
+      # The container builds as root into /app/target. /app is the HOST's
+      # source tree, so without this line the container's build products land
+      # in the host's `target/` owned by root — and then a host-side `mvnw`
+      # run fails with:
+      #
+      #   copying .../V7__grant_publisher_outbox.sql failed with
+      #   FileSystemException: ... Operation not permitted
+      #
+      # Measured on 08 Dec 2026: 469 root-owned files in ekyc-api/target.
+      # The failure names a migration file, which reads like a permissions
+      # problem with the source tree. It is not — the source tree is fine.
+      # The build directory is shared between a root process and a non-root
+      # one, and the second one cannot overwrite the first one's files.
+      #
+      # This named volume gives the container its OWN /app/target, so the two
+      # builds never collide and neither leaves root-owned files in the host's
+      # tree. The host's `target/` is then the host's alone.
+      # ---------------------------------------------------------------------------
+      - api-target:/app/target
     environment:
       SPRING_PROFILES_ACTIVE: ${SPRING_PROFILES_ACTIVE:-sandbox}
       # ---------------------------------------------------------------------------
@@ -160,8 +182,49 @@ services:
     volumes:
       - ../ekyc-worker:/app
       - ${HOME}/.m2:/root/.m2:ro
+      # The same container-local build directory as the API above, for the
+      # same reason: the container builds as root into /app/target, and
+      # /app is the host's source tree.
+      - worker-target:/app/target
+      # ---------------------------------------------------------------------------
+      # THE JMX EXPORTER — SO THE WORKER'S METRICS ACTUALLY REACH PROMETHEUS.
+      #
+      # MEASURED ON 08 DEC 2026: the `ekyc-worker` scrape target was DOWN for
+      # the whole life of this stack, with
+      #
+      #   Get "http://worker:9404/metrics": dial tcp 172.29.0.10:9404:
+      #   connect: connection refused
+      #
+      # and `ekyc_audit_chain_verified` returned an EMPTY result set. The
+      # worker has no servlet stack, so it has no /actuator/prometheus; its
+      # Micrometer registry leaves the JVM over JMX, and a JAVA AGENT reads
+      # those MBeans and serves them as Prometheus text on port 9404.
+      #
+      # The worker's own Dockerfile wires that agent in its ENTRYPOINT. But
+      # this dev service does NOT use that Dockerfile — it runs
+      # `./mvnw spring-boot:run` in a plain JDK image, so the ENTRYPOINT is
+      # bypassed and the agent was never attached. The result was a worker
+      # that ran perfectly and exported nothing: the dashboards showed "no
+      # data", and EVERY alert whose expression reads a worker metric could
+      # never fire. An alert that cannot fire is not an alert (D160).
+      #
+      # So the agent is attached here too. The jar is fetched once into a
+      # named volume (it is ~1MB and never changes), and the config is
+      # mounted from the worker's own repo — the SAME file the Dockerfile
+      # uses, so the two deployments cannot drift.
+      #
+      # The flag is passed through MAVEN_OPTS, because `./mvnw spring-boot:run`
+      # forks the JVM and a JAVA_TOOL_OPTIONS-style variable is what reaches
+      # it. The port is 9404 because prometheus/prometheus.yml scrapes that
+      # port — the two must change together.
+      # ---------------------------------------------------------------------------
+      - worker-jmx-exporter:/opt/jmx-exporter
+      - ../ekyc-worker/observability/jmx-exporter.yml:/opt/jmx-exporter/jmx-exporter.yml:ro
     environment:
       SPRING_PROFILES_ACTIVE: ${SPRING_PROFILES_ACTIVE:-sandbox}
+      # NOTE: the JMX exporter's -javaagent flag is NOT set here. It is added by
+      # the command below, and only when the jar is actually present — a flag
+      # pointing at a missing jar stops the JVM from starting at all.
       # ---------------------------------------------------------------------------
       # THE IN-NETWORK ADDRESS, NOT THE HOST-SIDE ONE.
       #
@@ -229,7 +292,50 @@ services:
       EKYC_LOKI_PUSH_URL: http://loki:3100/loki/api/v1/push
     # The worker is NOT a web application — it exposes no HTTP port. It is
     # given none here on purpose.
-    command: ["./mvnw", "spring-boot:run"]
+    #
+    # The one exception is the JMX exporter's port, 9404. It is not the
+    # worker's own HTTP server — it is a sidecar HTTP server the JAVA AGENT
+    # opens to serve the Micrometer registry as Prometheus text. The worker
+    # still has no servlet stack and still serves no application endpoints.
+    # Prometheus scrapes 9404; see prometheus/prometheus.yml.
+    #
+    # The jar is fetched on first start. It is ~1MB, it never changes, and
+    # fetching it here keeps the dev stack and the worker's Dockerfile on the
+    # SAME artifact and the SAME version (0.20.0, the Dockerfile's ARG). If
+    # the download fails the worker still starts — a worker that refuses to
+    # start because a dashboard is broken is a platform that is down because
+    # an observability convenience is missing. The exporter is optional; the
+    # platform is not.
+    command:
+      - sh
+      - -c
+      - |
+        if [ ! -f /opt/jmx-exporter/jmx_exporter.jar ]; then
+          echo "Fetching the Prometheus JMX exporter (0.20.0)..."
+          # wget, not curl: the temurin:21-jdk-alpine image has wget and does NOT
+          # have curl. Measured on 08 Dec 2026 — "sh: curl: not found".
+          wget -q -O /opt/jmx-exporter/jmx_exporter.jar \
+            "https://repo1.maven.org/maven2/io/prometheus/jmx/jmx_prometheus_javaagent/0.20.0/jmx_prometheus_javaagent-0.20.0.jar" \
+            || { rm -f /opt/jmx-exporter/jmx_exporter.jar; echo "WARN: could not fetch the JMX exporter; this worker will export no metrics to Prometheus"; }
+        fi
+        # THE AGENT IS ATTACHED ONLY IF THE JAR IS THERE.
+        #
+        # A -javaagent flag pointing at a missing jar makes the JVM refuse to
+        # start at all ("Error opening zip file or JAR manifest missing"), and
+        # the worker never runs. Measured on 08 Dec 2026: the first attempt
+        # fetched the jar with curl, curl was not installed, the download
+        # failed, and the worker was dead on arrival.
+        #
+        # That is the wrong dependency direction, and the worker's own
+        # Dockerfile already states the rule — "a worker that refuses to start
+        # because a metrics agent is missing is a platform that is down because
+        # a dashboard is broken". So the flag is added here, at run time, only
+        # when the jar is actually present.
+        if [ -f /opt/jmx-exporter/jmx_exporter.jar ]; then
+          export MAVEN_OPTS="-javaagent:/opt/jmx-exporter/jmx_exporter.jar=9404:/opt/jmx-exporter/jmx-exporter.yml $MAVEN_OPTS"
+          echo "The Prometheus JMX exporter is attached on port 9404."
+        fi
+        exec ./mvnw spring-boot:run
     networks:
       - ekyc
 
@@ -279,3 +385,26 @@ services:
       - "${WEB_DEV_PORT:-5173}:5173"
     networks:
       - ekyc
+
+# ---------------------------------------------------------------------------
+# THE CONTAINER-LOCAL BUILD DIRECTORIES.
+#
+# The API and the worker both run `./mvnw spring-boot:run` inside the
+# container, as root, with the host's source tree mounted at /app. Without a
+# volume here, that build writes into the HOST's `target/` directory as root
+# — and a host-side `mvnw` run then fails with "Operation not permitted" on
+# whichever resource it happened to copy first.
+#
+# These two named volumes give each container its own /app/target, so the
+# container's build and the host's build never write to the same files and
+# neither leaves root-owned files in the host's tree.
+#
+# Measured on 08 Dec 2026: 469 root-owned files in ekyc-api/target before
+# this change.
+# ---------------------------------------------------------------------------
+volumes:
+  api-target:
+  worker-target:
+  # The Prometheus JMX exporter's jar, fetched once by the worker's command.
+  # See the note on the `worker` service above.
+  worker-jmx-exporter:
