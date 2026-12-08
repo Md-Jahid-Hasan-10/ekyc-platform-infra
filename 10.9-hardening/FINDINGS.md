@@ -227,7 +227,7 @@ gauges.
 | `worker:9404` | UP, 49 families, **0 `ekyc_*`** | UP — the Kafka client's metrics, clean labels |
 | `worker:9405` | **did not exist** | UP — `ekyc_*` with real labels |
 | `ekyc_audit_chain_verified` | 0 series | **1 series** |
-| `ekyc_dlt_depth{domain=…}` | 0 series | **18 series** |
+| `ekyc_dlt_depth{domain=…}` | 0 series | **17 series** *(re-measured 09 Dec 2026; the domain count moves as messages are published and consumed)* |
 | `ekyc_dlt_messages_total{domain=…}` | 0 series | **1 series** |
 | `ekyc:kafka_consumer_lag:max` | 0 series | **1 series** |
 
@@ -1157,6 +1157,38 @@ measurement, not a narrative (D157).
 | Alerts whose metric **can** fire | **3** | **10** |
 | Alerts that can **never** fire | **7** | **0** |
 | Alerts **dormant** (healthy, waiting for a 5xx) | 1 | 1 |
+
+**🟢 AND MEASURED AGAIN, LATER THE SAME DAY, AGAINST THE RUNNING PROMETHEUS — 11
+ALERTS, 11 ALIVE, 0 DEAD.** The probe resolved each alert to the metric it *ultimately*
+reads (through the recording rule, not just the expression's first token) and counted
+that metric's series:
+
+```
+ALIVE  ApiErrorRateHigh                  http_server_requests_seconds_count        2 series
+ALIVE  ApiLatencyHigh                    http_server_requests_seconds_bucket      138 series
+ALIVE  AuditChainVerificationFailed      ekyc_audit_chain_verified                   1 series
+ALIVE  DeadLetterMessagePresent          ekyc_dlt_messages_total                     1 series
+ALIVE  JvmHeapPressure                   jvm_memory_used_bytes                      12 series
+ALIVE  KafkaConsumerLagGrowing           kafka_consumer_topic_records_lag            1 series
+ALIVE  KafkaConsumerLagHigh              kafka_consumer_topic_records_lag            1 series
+ALIVE  OutboxBacklogGrowing              ekyc_outbox_unpublished_rows                1 series
+ALIVE  OutboxOldestEventStuck            ekyc_outbox_oldest_unpublished_age_seconds  1 series
+ALIVE  PostgresConnectionPoolExhausted   hikaricp_connections_pending                6 series
+ALIVE  PostgresConnectionsNearLimit      hikaricp_connections_active/max            12 series
+```
+
+**THE ELEVENTH IS DORMANT, NOT DEAD, AND THE PROBE SAYS SO EXPLICITLY:** the 5xx
+**numerator** is `0 series` and the **denominator** is `2 series` — the metric is
+published, only the 5xx traffic has never happened. **AND TWO MEASUREMENT TRAPS WERE
+HIT WHILE PRODUCING THAT PROBE, BOTH WORTH RECORDING.** *(1) A RULE'S EXPRESSION IS NOT
+WHAT IT READS.* Nine of the eleven read a **recording rule** (`ekyc:…`), not a raw
+metric, so a probe that only regexes the expression's identifiers reports them all
+dead. *(2) THE NAIVE PROBE MIS-COUNTS IN THE OPPOSITE DIRECTION.* Splitting on `(` to
+strip a function call turns `max(hikaricp_connections_pending{…}) > 0` into the token
+`max`, which reads as a dead rule — **and a probe that reports a healthy Postgres pool
+as dead is the D177 shape again**: it gets switched off, or worse, sends someone to
+"fix" a rule that works. **THE PROBE THAT ANSWERS THE QUESTION IS THE ONE THAT FOLLOWS
+THE RECORDING RULE THROUGH TO THE RAW METRIC.**
 
 **Every one of the eleven rules reports `health: ok`** — and that still means only that
 the rule was evaluated, not that it can fire, which is how seven dead alerts sat in the

@@ -197,7 +197,7 @@ a name back into a **label** (F-2/F-3).
 |---|---|---|
 | `jvm_*`, `process_*` | ✅ **Has data** | The JMX exporter serves JVM MBeans. |
 | `ekyc_*` (the worker's Micrometer gauges) | ✅ **Has data** | The worker serves its Micrometer **Prometheus** registry over HTTP on **9405** — the JMX route cannot carry them, because Micrometer's JMX registry folds a tagged meter's tags into the MBean **name** (F-2/F-3). |
-| `ekyc_dlt_messages_total`, `ekyc_dlt_depth` | ✅ **Has data** | The worker now serves its Prometheus registry on **9405** — **1** and **18** series respectively (F-2/F-3). |
+| `ekyc_dlt_messages_total`, `ekyc_dlt_depth` | ✅ **Has data** | The worker now serves its Prometheus registry on **9405** — **1** and **17** series respectively (F-2/F-3; re-measured 09 Dec 2026). |
 | `ekyc_audit_chain_verified` | ✅ **Has data** | **1 series**, and the gauge **starts at 0** now — and a job verifies it every five minutes (F-4). |
 | The api's `http_server_requests_*` | ✅ **Has data** | **`_bucket` exists** — **138 bucket series** — so a percentile can be computed (F-7). |
 | Postgres `pg_*` | ✅ **Has data** | Scraped directly. |

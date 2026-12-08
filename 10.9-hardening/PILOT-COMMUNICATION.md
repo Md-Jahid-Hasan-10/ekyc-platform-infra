@@ -478,7 +478,7 @@ re-checked before it goes out.
 | 🔴 **The SMS status** | §1.4 describes SMS as not live. If it has gone live, §1.4 changes substantially. | Before sending |
 | 🔴 **The webhook delivery status** | §1.6 says delivery is not connected. If F-5 has been fixed, remove it. | Before sending |
 | ✅ **The audit-chain schedule** | §1.6 promises a scheduled verification. **F-4 is closed** — `ekyc-worker` PR #35, merged as `5afd4ea`; the alert was observed firing against a tampered row and observed clearing. **This promise has been made good on.** | Before sending |
-| ✅ **The worker's metrics** | §1.10 promises the DLT and outbox are visible. **F-3 is closed** — `ekyc-worker` PR #34, merged as `48ef401`; measured live, `ekyc_dlt_depth` has **18 series**. | Before sending |
+| ✅ **The worker's metrics** | §1.10 promises the DLT and outbox are visible. **F-3 is closed** — `ekyc-worker` PR #34, merged as `48ef401`; measured live, `ekyc_dlt_depth` has **17 series**. | Before sending |
 | 🔴 **The alert count** | §1.7 says **all eleven rules can now fire**, and commits to naming a person who watches them. **Re-run the query; the number is a measurement, not a promise.** | Before sending |
 | 🔴 **The named on-call person** | §1.7 commits to it. **A commitment in a letter to a customer is not a promise to keep — it is a promise already made.** | Before sending |
 | **The OCR accuracy numbers** | §1.2 says "available on request". If a specific number is quoted, it must come from `OcrAccuracyHarness` and be measured. | If quoted |
