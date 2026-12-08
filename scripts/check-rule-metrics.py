@@ -62,13 +62,74 @@ import pathlib
 import re
 import sys
 
-REPO = pathlib.Path(__file__).resolve().parent.parent.parent
+# WHERE THIS REPOSITORY IS, AND WHERE ITS SIBLINGS ARE.
+#
+# This script has to see three repositories at once: the rules live here, and
+# the code that publishes the metrics lives in ekyc-api and ekyc-worker.
+#
+# The three repositories are laid out differently in the two places this
+# script runs, and that difference is what broke this pipeline for its entire
+# life.
+#
+#   Locally:  <workspace>/ekyc-platform-infra/   <- this repo
+#             <workspace>/ekyc-api/
+#             <workspace>/ekyc-worker/
+#
+#   In CI:     <workspace>/                      <- this repo, at the ROOT
+#             <workspace>/ekyc-api/
+#             <workspace>/ekyc-worker/
+#
+# The old code assumed the local layout only. It took the workspace root to be
+# three levels up from the script -- scripts/ -> ekyc-platform-infra/ ->
+# workspace -- and then looked for THIS repo's files at
+# <workspace>/ekyc-platform-infra/prometheus/rules/platform.yml.
+#
+# In CI that path does not exist. The script raised FileNotFoundError on the
+# very first file it read and the job died in about thirteen seconds, before
+# it had checked a single metric. The pipeline had never once actually run
+# this check.
+#
+# The rule is now: THIS repo's root comes from this script's own location,
+# which is the same in both layouts. The SIBLINGS are found by looking beside
+# it and above it, because CI nests them one level deeper than a local clone
+# does.
+#
+# A pipeline that fails before it checks anything is worse than no pipeline,
+# because it looks like it is guarding something.
 
-RULES = REPO / "ekyc-platform-infra" / "prometheus" / "rules" / "platform.yml"
+_HERE = pathlib.Path(__file__).resolve().parent.parent
 
-API_METRICS = REPO / "ekyc-api" / "src" / "main" / "java" / "com" / "ekyc" / "api" / "observability" / "ApiMetrics.java"
-WORKER_METRICS = REPO / "ekyc-worker" / "src" / "main" / "java" / "com" / "ekyc" / "worker" / "observability" / "WorkerMetrics.java"
-JMX_EXPORTER = REPO / "ekyc-worker" / "observability" / "jmx-exporter.yml"
+
+def _find_sibling(name):
+    """Find a sibling repository by name.
+
+    Looks in the directory this repo is in, and then in its parent -- which
+    covers the CI layout, where this repo sits at the workspace root and its
+    siblings sit beneath it, and the local layout, where all three sit side
+    by side.
+    """
+    for base in (_HERE, _HERE.parent):
+        candidate = base / name
+        if candidate.is_dir():
+            return candidate
+    return None
+
+
+INFRA = _HERE
+
+RULES = INFRA / "prometheus" / "rules" / "platform.yml"
+
+_api = _find_sibling("ekyc-api")
+_worker = _find_sibling("ekyc-worker")
+
+if _api is None or _worker is None:
+    print("could not find the sibling repositories", file=sys.stderr)
+    print("expected ekyc-api and ekyc-worker beside", _HERE, file=sys.stderr)
+    sys.exit(2)
+
+API_METRICS = _api / "src" / "main" / "java" / "com" / "ekyc" / "api" / "observability" / "ApiMetrics.java"
+WORKER_METRICS = _worker / "src" / "main" / "java" / "com" / "ekyc" / "worker" / "observability" / "WorkerMetrics.java"
+JMX_EXPORTER = _worker / "observability" / "jmx-exporter.yml"
 
 # Metrics that Prometheus and Micrometer publish themselves. The rules read
 # these and no code in this repository declares them -- they come from Spring

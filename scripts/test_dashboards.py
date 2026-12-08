@@ -40,8 +40,14 @@ import pathlib
 import re
 import sys
 
-REPO = pathlib.Path(__file__).resolve().parent.parent.parent
-INFRA = REPO / "ekyc-platform-infra"
+# THIS repository's root, from this script's own location. The old code took
+# it to be three levels up, which is only true when the repository sits in a
+# directory NAMED ekyc-platform-infra -- true in a local clone, false in CI,
+# where the checkout lands at the workspace root. In CI the script looked for
+# its own files one level too high and raised FileNotFoundError before it
+# checked a single dashboard. The same reasoning, and the same fix, as
+# check-rule-metrics.py.
+INFRA = pathlib.Path(__file__).resolve().parent.parent
 DASHBOARDS = INFRA / "grafana" / "dashboards"
 RULES = INFRA / "prometheus" / "rules" / "platform.yml"
 DATASOURCES = INFRA / "grafana" / "provisioning" / "datasources" / "datasources.yml"

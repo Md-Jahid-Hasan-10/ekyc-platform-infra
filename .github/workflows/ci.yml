@@ -93,12 +93,24 @@ jobs:
       # The image is pinned to the same Prometheus version the docker-compose
       # stack runs, so the check is against the version that will actually
       # load the file.
+      #
+      # `--entrypoint promtool` is REQUIRED and not optional. The image's
+      # entrypoint is /bin/prometheus, so without it the arguments are handed
+      # to Prometheus itself and it rejects them:
+      #
+      #     Error parsing command line arguments: unexpected promtool
+      #     prometheus: error: unexpected promtool
+      #
+      # That is not a validation failure; it is the tool refusing to run, and
+      # it would have failed this step on every run for the same reason the
+      # steps above it did -- the pipeline had never got this far.
       - name: Validate the recording and alerting rules
         run: |
           docker run --rm \
+            --entrypoint promtool \
             -v "$PWD/prometheus/rules:/rules:ro" \
             prom/prometheus:v2.53.0 \
-            promtool check rules /rules/platform.yml
+            check rules /rules/platform.yml
 
       # The Prometheus configuration itself, including the scrape config and
       # the rule_files glob. A scrape config that points at a path that does
@@ -108,9 +120,10 @@ jobs:
       - name: Validate the Prometheus configuration
         run: |
           docker run --rm \
+            --entrypoint promtool \
             -v "$PWD/prometheus:/etc/prometheus:ro" \
             prom/prometheus:v2.53.0 \
-            promtool check config /etc/prometheus/prometheus.yml
+            check config /etc/prometheus/prometheus.yml
 
       # The dashboards are loaded into a real Grafana and asked whether they
       # are valid. Grafana does not reject a malformed dashboard at load time

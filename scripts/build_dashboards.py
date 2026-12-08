@@ -44,8 +44,13 @@ import json
 import pathlib
 import sys
 
-REPO = pathlib.Path(__file__).resolve().parent.parent.parent
-OUT = REPO / "ekyc-platform-infra" / "grafana" / "dashboards"
+# THIS repository's root, from this script's own location. The old code took
+# it to be three levels up, which is only true when the repository sits in a
+# directory NAMED ekyc-platform-infra -- true in a local clone, false in CI,
+# where the checkout lands at the workspace root. The generator wrote its
+# output one level above the repository in CI, so the file it produced was not
+# the file the dashboards test read. The same fix as check-rule-metrics.py.
+OUT = pathlib.Path(__file__).resolve().parent.parent / "grafana" / "dashboards"
 
 # The datasource UIDs. These MUST match grafana/provisioning/datasources/
 # datasources.yml. They are written down once, here, and every panel uses
