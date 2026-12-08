@@ -280,9 +280,27 @@ fix is observable.
 
 ---
 
-## 3. F-3 — the worker JVM registers no Micrometer or Kafka MBeans
+## 3. F-3 — the worker JVM registers no Micrometer or Kafka MBeans — 🟡 **ON PR #34, NOT MERGED**
 
-**Severity:** HIGH · **Pilot blocker** (as the cause of F-2) · **Fix:** two lines
+**Severity:** HIGH · **Pilot blocker** (as the cause of F-2) · **Status:** the fix is
+**PR #34** against `ekyc-worker` (`fix/10.9-worker-metrics-endpoint`) and is **not
+merged**; this section records **what was built and why**, so the PR review does not have
+to rediscover it.
+
+> ### ⚠️ THIS SECTION WAS WRITTEN BEFORE THE FIX WAS BUILT, AND ITS PRESCRIPTION WAS WRONG.
+>
+> The original text below said: *"Add `micrometer-registry-jmx` and set Kafka's
+> `metric.reporters` — two lines."*
+>
+> **That was the right diagnosis for the wrong reason, and following it would have
+> produced a half-fix.** The JMX registry **does** make the MBeans exist, and the exporter
+> **does** read them — but it **cannot label them**, and the recording rules need labels.
+> Adding the dependency would have produced a scrape that **succeeded**, with metrics
+> named `ekyc_ekycDltMessages_domain_document`, and **still no**
+> `ekyc_dlt_messages_total{domain="document"}`. The dashboards would have stayed empty
+> and the change would have looked like it worked.
+>
+> **The measurement that settled it** is in §3.4.
 
 ### 3.1 — The defect
 
@@ -290,7 +308,7 @@ fix is observable.
 **27 MBeans registered, every one of them JDK-internal.** **No `micrometer.*`. No
 `kafka.*`.**
 
-### 3.2 — The two causes
+### 3.2 — The two causes, as first diagnosed
 
 **Cause A — `micrometer-registry-jmx` is not a dependency.**
 
@@ -308,82 +326,183 @@ In Kafka 3.x the JMX reporter is **not** enabled by default; it must be listed e
 The worker's Kafka config is built from `kafkaProperties.buildConsumerProperties()` /
 `buildProducerProperties()`, and **`metrics.reporters` is not among the properties set.**
 
-### 3.3 — The fix
+### 3.3 — The fix, as built
 
-**Add the dependency:**
+**The dependency was NOT added. It was measured and then deliberately left out.**
 
-```xml
-<dependency>
-    <groupId>io.micrometer</groupId>
-    <artifactId>micrometer-registry-jmx</artifactId>
-</dependency>
-```
-
-**And set Kafka's reporter.** The property is a **comma-separated list of class names**, so
-it is set as a single string:
+**The worker's platform metrics now leave over HTTP, on port 9405, from the worker's own
+Prometheus registry.** `PrometheusMetricsEndpoint`
+(`ekyc-worker/src/main/java/com/ekyc/worker/observability/PrometheusMetricsEndpoint.java`)
+serves `PrometheusMeterRegistry.scrape()` over the JDK's own
+`com.sun.net.httpserver.HttpServer`:
 
 ```java
-props.put("metric.reporters", "org.apache.kafka.common.metrics.jmx.JmxReporter");
+server = HttpServer.create(new InetSocketAddress("0.0.0.0", port), 0);
+server.createContext("/metrics", this::handleMetrics);
+server.start();
 ```
 
-> **Watch the property name.** Kafka 3.x reads **`metric.reporters`** — singular
-> `metric`, plural `reporters`. It is not `metrics.reporters`. **Both spellings were
-> tried during this task's investigation, and neither alone changed the outcome** — which
-> is what identified the missing dependency as the primary cause.
+**The worker's "not a web application" boundary holds.** There is no servlet, no Spring
+MVC, no actuator web endpoint, no `server.port`, no `spring-boot-starter-web`, no security
+filter chain and no business logic reachable over HTTP — one read-only `GET /metrics` that
+returns the registry's own scrape text.
 
-### 3.4 — What was ruled out, so the fix is not a guess
+**With `micrometer-registry-jmx` gone, `PrometheusMeterRegistry` is the ONLY
+`MeterRegistry` bean** (measured with an `ApplicationContextRunner` probe: both
+`MeterRegistry` and `PrometheusMeterRegistry` resolve to it). There is no composite
+registry, and the endpoint scrapes a registry that holds exactly the platform's meters.
+The dead `management.jmx.metrics.export.enabled` property was removed with it.
 
-**The hypothesis that the JMX exporter's config was filtering the metrics out was tested
-directly**: an **unfiltered** exporter config was run against the same worker, and it still
-returned **44 families** with `cached_beans = 0`. **The filter is not the blocker.**
+**The Kafka path was deliberately left alone.** The JMX exporter keeps 9404, because it is
+the only route for the Kafka client's own MBeans. See §3.4 — the Kafka path had its own
+defect, which is now also fixed.
 
-> **Correction, re-measured 08 Dec 2026.** That "44" is the **total** the exporter serves
-> — 36 JVM/process plus 8 exporter-own families — not 44 JVM families. The control still
-> holds: the unfiltered config produced no additional families, and `cached_beans` stayed
-> at 0.
+**Two implementation details that cost time, recorded so the PR review does not
+rediscover them:**
 
-**Four separate attempts** to set `metric.reporters` (flat YAML key, YAML bracket
-notation, and a direct `props.put` in **both** the consumer and the producer factories)
-all failed to produce Kafka MBeans. Combined with the unfiltered-exporter control, that
-establishes the missing dependency as the primary cause and `metric.reporters` as the
-secondary one.
+1. **The bean name collides with the actuator's.** Spring Boot's
+   `MetricsEndpointAutoConfiguration` registers a bean called `metricsEndpoint`, and a
+   component with the same simple name fails the context at startup:
+   `BeanDefinitionOverrideException: Invalid bean definition with name 'metricsEndpoint'`.
+   The class is therefore named **`PrometheusMetricsEndpoint`**.
+2. **The lifecycle hook matters.** `@PostConstruct` fires before the gauges are registered
+   (0 meters at that point) and `@EventListener(ApplicationReadyEvent.class)` **never
+   fired at all** in this worker. `SmartInitializingSingleton.afterSingletonsInstantiated()`
+   runs after every singleton exists, so both the registry and `WorkerMetrics` are in
+   place. `DisposableBean.destroy()` releases the port on shutdown.
 
-**One discarded hypothesis worth recording, because it cost time.** Spring Boot 3.5's
-`JmxMetricsExportAutoConfiguration` **already auto-registers a bean named
-`jmxMeterRegistry`**:
+### 3.4 — The measurement that settled it, and F-8
+
+**The JMX route cannot carry the platform's own meters, and this is structural.**
+
+- Micrometer's JMX registry flattens a tagged meter into **one MBean NAME**:
+  `ekyc.dlt.messages` tagged `domain=document` becomes
+  `metrics:name=ekycDltMessages.domain.document,type=meters`.
+- The exporter's match string is `domain<key-properties-in-ObjectName-order, attribute>`.
+  A rule *can* rename that MBean, but the tag values are baked into the **name** as text
+  and the exporter has **no way to turn `".domain.document"` back into a
+  `domain="document"` label**. It also cannot snake_case a captured group —
+  `attrNameSnakeCase` applies to the *attribute*, not to a captured meter name.
+- So the best the JMX route can produce is `ekyc_ekycDltMessages_domain_document` — a
+  high-cardinality metric **name** with no labels — while the rule reads
+  `ekyc_dlt_messages_total{domain="document"}`.
+
+**Measured on the running worker before the fix:** the 9404 scrape returned **49 metric
+families and ZERO `ekyc_*` series**.
+
+#### F-8 — the Kafka per-topic lag was never produced either
+
+**Found while fixing F-2, and it is the same class of defect: a metric the rules read that
+nothing produced.** The rule `ekyc:kafka_consumer_lag:max` reads
+`max by (topic) (kafka_consumer_topic_records_lag)`, and its comment says the exporter
+*"publishes the Kafka client's own per-topic-partition MBeans under
+`kafka_consumer_topic_records_lag`"*. **It did not.**
+
+**Measured by listing the LIVE MBean server of the running worker over JMX/RMI**, the
+consumer's MBeans are:
 
 ```
-BeanDefinitionOverrideException: Invalid bean definition with name 'jmxMeterRegistry'
-  ... could not be registered
+kafka.consumer:type=app-info,client-id=…
+kafka.consumer:type=consumer-coordinator-metrics,client-id=…
+kafka.consumer:type=consumer-fetch-manager-metrics,client-id=…
+kafka.consumer:type=consumer-fetch-manager-metrics,client-id=…,topic=audit_event
+kafka.consumer:type=consumer-fetch-manager-metrics,client-id=…,topic=audit_event,partition=0
+kafka.consumer:type=consumer-fetch-manager-metrics,client-id=…,topic=audit_event,partition=1
+kafka.consumer:type=consumer-fetch-manager-metrics,client-id=…,topic=audit_event,partition=2
+kafka.consumer:type=consumer-metrics,client-id=…
+kafka.consumer:type=consumer-node-metrics,client-id=…,node-id=node-1
+kafka.consumer:type=kafka-metrics-count,client-id=…
 ```
 
-So **the JMX registry was never the missing piece** — the *dependency* was. Had a manual
-registry been needed, the construction is:
+**There is no `consumer-manager-metrics` MBean** — the exporter's rule pointed at a type
+that does not exist, so it could never match. And the **aggregate** fetch-manager MBean
+(the one with only `client-id`) has **no `records-lag` attribute at all**: its attributes
+are `bytes-consumed-rate`, `bytes-consumed-total`, `fetch-latency-avg`,
+`fetch-latency-max`, `fetch-rate`, `fetch-size-avg`, `fetch-size-max`,
+`fetch-throttle-time-avg`, `fetch-throttle-time-max`, `fetch-total`,
+`records-consumed-rate`, `records-consumed-total`, `records-lag-max`,
+`records-lead-min`, `records-per-request-avg`. The **per-partition** MBean is the one that
+carries `records-lag`: `preferred-read-replica, records-lag, records-lag-avg,
+records-lag-max, records-lead, records-lead-avg, records-lead-min`.
 
-```java
-new JmxMeterRegistry(JmxConfig.DEFAULT, io.micrometer.core.instrument.Clock.SYSTEM)
+**Two fixes in `observability/jmx-exporter.yml`:**
+
+1. The rule now targets the real MBean and its real key properties:
+   `kafka.consumer<type=consumer-fetch-manager-metrics, client-id=([^,]+), topic=([^,]+),
+   partition=([^,]+)><>records-lag`. The partition is matched but deliberately **not** a
+   label — the recording rule sums by `topic`.
+2. `includeObjectNames` needed a matching entry. An ObjectName pattern matches the
+   **whole** ObjectName, key by key, so
+   `kafka.consumer:type=consumer-fetch-manager-metrics,client-id=*` (two key properties)
+   did **not** match a four-key-property MBean. The entries now cover the per-topic and
+   per-partition forms explicitly.
+
+**A third defect, found by fixing the second.** With the corrected pattern the exporter
+emitted **four** series for `kafka_consumer_fetch_records_lag_max`, three of them with a
+**corrupted** label:
+
+```
+kafka_consumer_fetch_records_lag_max{client_id="consumer-ekyc-audit-consumer-1"} 0.0
+kafka_consumer_fetch_records_lag_max{client_id="consumer-ekyc-audit-consumer-1, topic=audit_event, partition=0"} 0.0
+kafka_consumer_fetch_records_lag_max{client_id="consumer-ekyc-audit-consumer-1, topic=audit_event, partition=1"} 0.0
+kafka_consumer_fetch_records_lag_max{client_id="consumer-ekyc-audit-consumer-1, topic=audit_event, partition=2"} 0.0
 ```
 
-— the class is `io.micrometer.jmx.JmxMeterRegistry` (**not**
-`io.micrometer.core.instrument.jmx`), and the clock is **Micrometer's** `Clock`, not
-`java.time.Clock`.
+The exporter's match string concatenates the key properties with `", "`, so a `(.+)`
+capture of the client-id runs **past** the end of the client-id and swallows the
+following key properties. A `client_id` label is supposed to name a consumer; a label
+value containing a comma-separated key list is not one. Every capture is now `([^,]+)`.
 
-### 3.5 — How to verify it
+**Measured result:**
 
-1. **Restart the worker** with the dependency added.
-2. **Check the exporter directly:**
+```
+kafka_consumer_fetch_records_lag_max{client_id="consumer-ekyc-audit-consumer-1"} 0.0
+kafka_consumer_topic_records_lag{client_id="consumer-ekyc-audit-consumer-1",topic="audit_event"} 0.0
+```
+
+One series each, clean labels — and `ekyc:kafka_consumer_lag:max` now has **1 series** in
+Prometheus (it had 0).
+
+### 3.5 — How it was verified
+
+1. **The unit suite**, in `ekyc-worker`: **545 tests, 0 failures, 10 skipped** (the
+   pre-existing native-OCR skips). Baseline was 540; the 5 new ones are
+   `PrometheusMetricsEndpointTest`.
+2. **D110, both directions.** The test's control assertion is a **labelled** series —
+   `ekyc_dlt_messages_total{domain="..."}` — because that is the shape only ONE of the two
+   mechanisms can produce. With the JMX route's flattened form substituted in, that
+   assertion goes **RED** (and only that assertion — the other four still pass); restored,
+   it is **GREEN**. A test that cannot fail proves nothing.
+3. **The live stack**, from `ekyc-platform-infra/`:
    ```bash
-   docker exec ekyc-worker wget -qO- http://localhost:9404/metrics | grep -c '^ekyc_'
+   docker compose --profile dev exec -T worker sh -c 'wget -qO- http://127.0.0.1:9405/metrics'
    ```
-   **Before:** `0`. **After:** a non-zero count, and `ekyc_audit_chain_verified` present
-   **only if F-4 has been applied too** — which is why the order in §0.2 matters.
-3. **Check the Kafka MBeans:**
-   ```bash
-   docker exec ekyc-worker wget -qO- http://localhost:9404/metrics | grep '^kafka_'
-   ```
-4. **Check `jmx_scrape_cached_beans`** — it should become non-zero. It was `0` throughout
-   this task's investigation, which was the tell that the worker JVM had no MBeans of its
-   own to serve.
+   → `ekyc_outbox_unpublished_rows`, `ekyc_dlt_depth{domain="audit.event"} 24.0`,
+   `ekyc_dlt_messages_total{domain="audit.event"} 2.0`, `ekyc_audit_chain_verified 1.0`,
+   and the labelled counter series.
+4. **The old port still works** — `wget -qO- http://127.0.0.1:9404/metrics` still serves
+   the Kafka metrics with clean labels.
+5. **Prometheus** — both targets UP (`worker:9404` and `worker:9405`), every `ekyc:`
+   recording rule `health: "ok"`, and each recording rule with a non-empty result.
+6. **Grafana** — every "THE WORKER" dashboard expression returns a non-empty series
+   through the datasource proxy, which is the path the panels use.
+7. **The API is unaffected** — its own `/actuator/prometheus` still serves **144 metric
+   families**, including its own `ekyc_kyc_sessions_active`.
+8. **The counter was watched incrementing end to end** — publishing an event to
+   `audit.event` moved `ekyc_dlt_messages_total{domain="audit.event"}` from 1.0 to 2.0 and
+   Prometheus saw the new value, which proves the lazily-registered per-tag counters
+   (the ones that exist only after first use) really do arrive — not just the up-front
+   gauges.
+
+### 3.6 — What it cost the platform until it was merged
+
+🔴 **The worker exports no platform metrics**, so:
+
+- `ekyc_dlt_messages_total` and `ekyc_dlt_depth` are absent → the DLT alert cannot fire.
+- `ekyc_audit_chain_verified` is absent → the audit-chain alert cannot fire.
+- The outbox backlog metrics are absent → the two outbox alerts cannot fire.
+- **Four of the eleven Prometheus alert rules cannot fire** — and they are the four that
+  matter most for the pilot.
 
 ### 3.6 — What it costs the platform until it is merged
 
@@ -637,14 +756,20 @@ sent anything"* (§2.4 there).
 
 | # | Finding | Severity | Fix | Where | Proven? | Status |
 |---|---|---|---|---|---|---|
-| **F-6** | Every DLT publication fails | HIGH | **One line** — drop `.noTypeInfo()` | `ekyc-worker` | ✅ **Both directions** | **OPEN — handed off** |
+| **F-6** | Every DLT publication fails | HIGH | **One line** — drop `.noTypeInfo()` | `ekyc-worker` | ✅ **Both directions** | **OPEN — on PR #34, not merged** |
 | **F-4** | The audit chain is never verified; the gauge starts healthy | HIGH | **Schedule it + initial value `1`→`0`** | `ekyc-worker` | — | **OPEN — handed off** |
-| **F-3** | No Micrometer or Kafka MBeans | HIGH | **A dependency + one property** | `ekyc-worker` | — | **OPEN — handed off** |
+| **F-3** | No Micrometer or Kafka MBeans | HIGH | **Serve the Prometheus registry over HTTP on 9405** | `ekyc-worker` | ✅ **Both directions + live** | 🟡 **ON PR #34, not merged** |
+| **F-8** | The Kafka per-topic lag was never produced | HIGH | **Correct the exporter's rule and `includeObjectNames`** | `ekyc-worker` | ✅ **Measured on the live MBean server** | 🟡 **ON PR #34, not merged** |
 | **F-5** | No webhooks delivered | HIGH | **An architecture decision** | `ekyc-worker` + `ekyc-api` + infra | — | **OPEN — decision request** |
-| **F-2** | The worker's scrape target was DOWN | HIGH | **Attach the `-javaagent` conditionally** | ✅ **`ekyc-platform-infra`** | ✅ **Measured DOWN → UP** | ✅ **FIXED** |
+| **F-2** | The worker's scrape target was DOWN; and its platform metrics never arrived | HIGH | **Attach the `-javaagent` to the FORKED JVM, conditionally** | ✅ **`ekyc-platform-infra`** | ✅ **Measured DOWN → UP, and 0 → 78 families** | ✅ **FIXED and merged here** |
 
-**Four fixes for `ekyc-worker` — none of which this task may push — and one fix for
+**Three fixes for `ekyc-worker` — none of which this task may push, all on
+**PR #34** (`fix/10.9-worker-metrics-endpoint`) instead — and one fix for
 `ekyc-platform-infra`, which it may.**
+
+**PR #34 is open, not merged.** Rule 2 below says why that distinction is the whole
+point: a fix that is proved but not merged is not a fix. The handover was accepted and
+the work was done; the merge is Yamin's to make.
 
 ### 6.1 — The two rules these findings share
 

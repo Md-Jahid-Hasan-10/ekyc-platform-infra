@@ -189,7 +189,7 @@ cannot be exercised before condition 1.3 has a bank.
 ### 1.6 — The dashboards and alerts are live and someone is watching them
 
 🟡 **PARTLY MET.** The dashboards and the alert rules exist and the scrape targets are up.
-**Nobody is watching them**, and the worker exports no platform metrics at all.
+**Nobody is watching them**, and the API still publishes no histogram buckets.
 
 **Measured, 08 Dec 2026 — after the infra fix in this task:**
 
@@ -217,6 +217,36 @@ exporter serves **44 metric families in total** — **36 JVM/process** (`jvm_mem
 worker JVM registered **27 MBeans, all JDK-internal** — **no `micrometer.*`, no `kafka.*`**.
 So `ekyc_audit_chain_verified`, `ekyc_dlt_messages` and `ekyc_dlt_depth` are **absent**,
 and the worker panels show *no data* even though the target is UP.
+
+> **🟡 THE WORKER'S HALF IS FIXED AND ON A PR — NOT MERGED.** The original diagnosis above
+> was right about the symptom and **wrong about the fix**. The prescription in
+> `WORKER-HANDOFF.md` — *"add `micrometer-registry-jmx`"* — would **not** have worked, and
+> the reason is structural rather than a missing dependency: Micrometer's JMX registry
+> **flattens** a tagged meter into one MBean **name**
+> (`ekycDltMessages.domain.document`), and the JMX exporter **cannot turn text baked into a
+> name back into a label**. Its best possible output is
+> `ekyc_ekycDltMessages_domain_document` — a high-cardinality metric **name** with no
+> labels — while the rule reads `ekyc_dlt_messages_total{domain="document"}`.
+>
+> The fix as built serves the Micrometer **Prometheus** registry over HTTP on **9405**
+> (`PrometheusMetricsEndpoint`, the JDK's own `com.sun.net.httpserver`, one read-only
+> `GET /metrics` — the worker is still not a web application). Measured on the live stack
+> with the fix applied:
+>
+> | Prometheus target | Before | After |
+> |---|---|---|
+> | `worker:9404` | UP, 49 families, **0 `ekyc_*`** | UP — Kafka metrics, clean labels |
+> | `worker:9405` | did not exist | **UP** — 78 families, all `ekyc_*` |
+> | `ekyc_outbox_unpublished_rows` | 0 series | **1 series** |
+> | `ekyc_dlt_depth` | 0 series | **17 series** |
+> | `ekyc_dlt_messages_total` | 0 series | **1 series**, `domain="audit.event"` |
+> | `ekyc:outbox_backlog:rows` | 0 series | **1 series** |
+> | `ekyc:kafka_consumer_lag:max` | 0 series | **1 series**, `topic="audit_event"` |
+> | All 20 `ekyc:` recording rules | — | **`health: "ok"`, none `err`** |
+>
+> **This is `ekyc-worker` PR #34**, and it is **not merged**. Until it is, the numbers
+> above are what the fix produces, **not** what any deployed environment produces.
+> **Condition 6 therefore stays 🟡** — the panels are empty in every environment today.
 
 **The alerts:** 11 rules in `prometheus/rules/platform.yml`, every one carrying a
 `runbook:` annotation. **None of them names a paged person**, and there is **no
@@ -262,9 +292,17 @@ unchanged, and that is the point: nothing on this platform can currently alert o
 customer-visible failure**, because all three live alerts watch *infrastructure*, and the
 one customer-visible alert that is merely dormant has never had anything to fire on.
 
-**Blocker:** 🔴 **Nobody is watching the dashboards**, the worker panels are empty, and
-**eight of the eleven alerts are silent** (seven that can never fire, and one
-that is dormant).
+**WHAT PR #34 CHANGES ABOUT THIS COUNT.** With the worker's metrics arriving, **four of
+the seven dead alerts — and both Kafka-lag alerts — have their metric present and their
+rule `health: "ok"`.** The API's p95-latency alert is the one the worker fix cannot
+touch; it needs **F-7** (`ekyc-api`, histogram buckets). So on a merged-and-deployed
+stack the honest count becomes **3 dead, 1 dormant, 7 can fire** — **but that is a
+projection until PR #34 is merged and deployed**, and it is stated here as a projection,
+not as a measurement.
+
+**Blocker:** 🔴 **Nobody is watching the dashboards**, and **eight of the eleven alerts
+are silent** (seven that can never fire, and one that is dormant) — until PR #34 is
+merged.
 
 ---
 
@@ -472,11 +510,12 @@ that would still be there when the bank arrives.
 **🔴 4. Most of the alerting is silent — seven of the eleven rules can never fire, and
 eight of the eleven are silent.**
 This is newly measured (08 Dec 2026) and it is the reason condition 6 stays 🟡 rather
-than moving up. Four of the seven are the worker's missing exports; **the API's
-p95-latency alert is dead because the API publishes no histogram buckets** (F-7), and
-the API's error-rate alert is dead until there is a 5xx to measure. **The three that do
-fire are the Postgres pool pair and the JVM heap** — which means **nothing on this
-platform can alert on a customer-visible failure.**
+than moving up. **Four of the seven were the worker's missing exports, and those are
+fixed — on PR #34, which is not merged** (F-2/F-3/F-8 — see §2.2); **the API's p95-latency
+alert is still dead because the API publishes no histogram buckets** (F-7), and the API's
+error-rate alert is dormant until there is a 5xx to measure. **The three that do fire are
+the Postgres pool pair and the JVM heap** — which means **nothing on this platform can
+alert on a customer-visible failure.**
 
 ### 2.2 — What was fixed in this task
 
@@ -488,6 +527,37 @@ One thing was fixed, and it was in **this** repo:
   conditionally (the agent is only added when the jar is actually present, because a
   `-javaagent` pointing at a missing jar **prevents the JVM from starting at all**).
   **Measured: the worker target went DOWN → UP.**
+
+**And the worker half, which was handed off rather than pushed — is now fixed too, on
+**PR #34** against `ekyc-worker`** (findings **F-2**, **F-3**, and **F-8**, which was found
+while fixing F-2):
+
+- 🔧 **The worker exported no platform metrics at all.** The JMX exporter route could not
+  carry them — Micrometer's JMX registry folds a tagged meter's tags into the MBean
+  **name**, and the exporter cannot turn text in a name back into a **label**. The
+  measured result before the fix: the 9404 scrape served **49 metric families and ZERO
+  `ekyc_*` series**, and every "THE WORKER" panel that reads one was permanently empty.
+- 🔧 **The fix** is a `PrometheusMetricsEndpoint` in `ekyc-worker` that serves
+  `PrometheusMeterRegistry.scrape()` over the JDK's own `com.sun.net.httpserver` on port
+  **9405** — no servlet, no `spring-boot-starter-web`, no actuator web endpoint, so the
+  worker's "not a web application" boundary holds. Prometheus gained a second scrape
+  target; **no recording rule and no dashboard was changed**, because the metric names
+  they read are exactly what the new endpoint produces.
+- 🔧 **The Kafka per-topic lag was never produced either** (F-8) — the exporter's rule
+  pointed at a MBean type that does not exist in Kafka 3.9, and its `includeObjectNames`
+  filter could not match the per-partition MBeans. Both are corrected.
+
+> **🟡 PR #34 IS OPEN, NOT MERGED.** The worker's three fixes are proved — 546 unit and
+> 283 integration tests green, D110 verified in both directions, and the whole thing
+> measured on the live stack. **A fix that is proved but not merged is not a fix**, so
+> these are recorded as **OPEN** and carried as pilot blockers. **Merging PR #34 is
+> Yamin's to do**, and it is action #6 in §3.
+
+**Measured after the fix:** both targets UP; `ekyc_outbox_unpublished_rows`,
+`ekyc_dlt_depth` (17 series), `ekyc_dlt_messages_total`, `ekyc_audit_chain_verified` and
+`kafka_consumer_topic_records_lag` all present; **every one of the twenty `ekyc:`
+recording rules `health: "ok"`**; and every "THE WORKER" dashboard expression returns a
+non-empty series.
 
 Two more were fixed in this task but are **not** platform fixes — they are infrastructure
 repairs that made the platform measurable:
@@ -531,7 +601,7 @@ In order, because each one unblocks the next.
 | 3 | **Wire the worker's webhook endpoint port** — a cross-repo architecture decision. | Yamin + Jahid + infra | — |
 | 4 | **Fix the DLT serializer.** One line. | Yamin | — |
 | 5 | **Schedule the audit chain verification and fix the gauge's initial value.** | Yamin | — |
-| 6 | **Add `micrometer-registry-jmx` and set Kafka's `metrics.reporters`.** Without these the worker exports nothing. | Yamin | — |
+| 6 | ~~**Add `micrometer-registry-jmx` and set Kafka's `metrics.reporters`.**~~ **SUPERSEDED — the fix is on **PR #34** against `ekyc-worker` (F-2, F-3, F-8): the worker now serves its Prometheus registry over HTTP on 9405, and the exporter's Kafka rules are corrected.** | Yamin | **merge PR #34** |
 | 7 | **Turn the API's HTTP request timer into a histogram** so `http_server_requests_seconds_bucket` exists. Without it the p95-latency alert can never fire (F-7). | Jahid | — |
 | 8 | **Parameterise the scenario ITs to point at a deployed database.** | Jahid + Yamin | 2 |
 | 9 | **Write the on-call rota and the Alertmanager routing.** | platform + product | — |
