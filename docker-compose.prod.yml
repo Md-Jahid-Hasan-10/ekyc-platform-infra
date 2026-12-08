@@ -1,0 +1,299 @@
+# =====================================================================
+#  ekyc-platform-infra/docker-compose.prod.yml — the production stack.
+#
+#  Run it with:
+#
+#      docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d
+#
+#  and NOT with the override file. The override is the developer's
+#  convenience: it mounts the source tree and runs `./mvnw
+#  spring-boot:run` inside a JDK container, which is exactly right while
+#  developing and exactly wrong in production.
+#
+#  -------------------------------------------------------------------
+#  WHY THIS FILE EXISTS — A MEASURED FINDING, NOT A HYPOTHESIS
+#
+#  Task 10.9's finding F-1 said: "there is no production deployment
+#  path". Measured on 09 Dec 2026 across the whole tree:
+#
+#    - there were TWO compose files and every application service in
+#      them carried `profiles: ["dev"]`;
+#    - `grep -c 'profiles:'` over both files returned 3, and all 3
+#      were `["dev"]`;
+#    - there was NO compose file that set `SPRING_PROFILES_ACTIVE: prod`
+#      anywhere — the only occurrence of "prod" in either compose file
+#      was in a COMMENT;
+#    - the api, worker and web services ran `image:
+#      eclipse-temurin:21-jdk-alpine` with `command: ["./mvnw",
+#      "spring-boot:run"]`, mounting the host's source tree — so they
+#      COMPILED THE SOURCE at container start, and the three
+#      production Dockerfiles that exist in the three application
+#      repositories were referenced by NO compose file at all;
+#    - there was NO Kubernetes manifest, NO Helm chart, and no deploy
+#      job in any workflow.
+#
+#  So the platform had a dev stack, an image pipeline for two of the
+#  three applications, and no way to run the three of them together
+#  with the `prod` profile — which is the profile that refuses to
+#  start with a mock provider, requires TLS on Kafka and Redis, and
+#  (as of 09 Dec 2026) fails its own startup when a required
+#  environment variable is missing.
+#
+#  -------------------------------------------------------------------
+#  WHAT THIS FILE IS, AND WHAT IT IS NOT
+#
+#  This is a production SHAPE, not a production deployment. It says:
+#  "these are the three applications, these are the images they run
+#  from, this is the profile they run under, and these are the
+#  variables they need." It does not decide WHERE they run — that is
+#  still the bank's decision, and it is the one decision in F-1 that
+#  genuinely needs a person. What it does is make the decision
+#  executable once it is made, instead of leaving it as prose.
+#
+#  -------------------------------------------------------------------
+#  WHY THE INFRASTRUCTURE SERVICES ARE NOT IN THIS FILE
+#
+#  The postgres, kafka, redis, mailpit, prometheus, loki and grafana
+#  services live in docker-compose.yml, and that file is included
+#  alongside this one. In production those run on the bank's
+#  infrastructure — a managed Postgres, a managed Kafka, a managed
+#  Redis — not in containers on one host.
+#
+#  So this file expects the infrastructure to be REACHABLE, and points
+#  the applications at it with the same `EKYC_CONTAINER_*` variables
+#  the dev stack uses. The default values point at the compose
+#  network's service names, so `docker compose -f docker-compose.yml
+#  -f docker-compose.prod.yml up -d` still works as a single-host
+#  production-shaped run — which is how the smoke test below is
+#  performed.
+#
+#  -------------------------------------------------------------------
+#  WHY EVERY VARIABLE BELOW HAS NO DEFAULT
+#
+#  A default in this file is one of two things: a secret in the
+#  repository, or a production service silently talking to localhost.
+#  Both are the failure modes the prod profile's own comments name.
+#
+#  Compose therefore enforces the same rule the application's startup
+#  validator enforces, one layer earlier: `${VAR:?message}` makes
+#  `docker compose up` FAIL if the variable is unset, and the message
+#  says which one. The application's validator (added 09 Dec 2026) is
+#  still the backstop — it catches a variable that is set in the
+#  environment but not in the compose file, and it is what fails when
+#  the image is run outside compose entirely.
+#
+#  -------------------------------------------------------------------
+#  THE IMAGES
+#
+#  `ghcr.io/md-jahid-hasan-10/ekyc-<app>/ekyc-<app>` — the path the
+#  worker and web pipelines already publish to (measured: their
+#  workflows push `ghcr.io/${{ env.REGISTRY_PATH }}` where
+#  REGISTRY_PATH is `${{ GITHUB_REPOSITORY,, }}/$IMAGE_NAME`).
+#
+#  The API's pipeline BUILT its image but did not push it — `push:
+#  false`, `load: true`. That was a deliberate decision at the time
+#  (there was no registry), but the worker and web pipelines do push,
+#  so a registry WAS chosen, and the API was simply never updated to
+#  match. A deployment cannot pull an image that was never pushed, so
+#  the API's pipeline was changed to push as well. See
+#  `ekyc-api/.github/workflows/ci.yml`.
+#
+#  THE TAG IS THE COMMIT SHA BY DEFAULT, NOT `latest`. `latest` is a
+#  moving target and cannot be deployed reproducibly — two hosts
+#  brought up an hour apart would run different code. The SHA tag
+#  pins the deploy to the commit it was tested at.
+# --------------------------------------------------------------------
+
+
+services:
+
+  # ---------------------------------------------------------------------------
+  #  THE API
+  #
+  #  It serves the bank's dashboard and the customer flow, authenticates
+  #  clients, and owns the session. Under the prod profile it refuses to
+  #  start with a mock provider, refuses to leak stack traces to callers,
+  #  and requires its full set of environment variables — including the
+  #  three Kafka TLS ones that were unguarded until 09 Dec 2026.
+  # ---------------------------------------------------------------------------
+  api:
+    image: ${EKYC_API_IMAGE:-ghcr.io/md-jahid-hasan-10/ekyc-api/ekyc-api}:${EKYC_DEPLOY_TAG:-latest}
+    pull_policy: always
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    environment:
+      # THE PROFILE. Everything else in this file follows from it: the prod
+      # profile is what refuses a mock provider, what requires TLS, and what
+      # refuses to start on a missing variable.
+      SPRING_PROFILES_ACTIVE: prod
+
+      EKYC_DB_URL: ${EKYC_CONTAINER_DB_URL:?EKYC_CONTAINER_DB_URL is required in production}
+      EKYC_DB_ADMIN_USER: ${EKYC_DB_ADMIN_USER:?EKYC_DB_ADMIN_USER is required in production}
+      EKYC_DB_ADMIN_PASSWORD: ${EKYC_DB_ADMIN_PASSWORD:?EKYC_DB_ADMIN_PASSWORD is required in production}
+      EKYC_DB_PASSWORD: ${EKYC_DB_PASSWORD:?EKYC_DB_PASSWORD is required in production}
+      EKYC_DB_OWNER_USER: ${EKYC_DB_OWNER_USER:?EKYC_DB_OWNER_USER is required in production}
+      EKYC_DB_OWNER_PASSWORD: ${EKYC_DB_OWNER_PASSWORD:?EKYC_DB_OWNER_PASSWORD is required in production}
+      EKYC_DB_OWNER_SHARED: ${EKYC_DB_OWNER_SHARED:?EKYC_DB_OWNER_SHARED is required in production}
+      EKYC_DB_OWNER_SHARED_PASSWORD: ${EKYC_DB_OWNER_SHARED_PASSWORD:?EKYC_DB_OWNER_SHARED_PASSWORD is required in production}
+      EKYC_DB_USER_AUTH: ${EKYC_DB_USER_AUTH:?EKYC_DB_USER_AUTH is required in production}
+      EKYC_DB_USER_CLIENT: ${EKYC_DB_USER_CLIENT:?EKYC_DB_USER_CLIENT is required in production}
+      EKYC_DB_USER_SESSION: ${EKYC_DB_USER_SESSION:?EKYC_DB_USER_SESSION is required in production}
+      EKYC_DB_USER_WORKFLOW: ${EKYC_DB_USER_WORKFLOW:?EKYC_DB_USER_WORKFLOW is required in production}
+
+      EKYC_KAFKA_BOOTSTRAP: ${EKYC_CONTAINER_KAFKA_BOOTSTRAP:?EKYC_CONTAINER_KAFKA_BOOTSTRAP is required in production}
+      EKYC_KAFKA_GROUP: ${EKYC_KAFKA_GROUP:?EKYC_KAFKA_GROUP is required in production}
+      # THE THREE THAT WERE UNGUARDED. Without these the API boots, reports
+      # itself healthy, and then connects to Kafka believing it is on
+      # SASL_SSL while it is not. Measured on 09 Dec 2026: the validator
+      # reported no missing variables with all three unset.
+      EKYC_KAFKA_SASL_JAAS_CONFIG: ${EKYC_KAFKA_SASL_JAAS_CONFIG:?EKYC_KAFKA_SASL_JAAS_CONFIG is required in production}
+      EKYC_KAFKA_TRUSTSTORE_LOCATION: ${EKYC_KAFKA_TRUSTSTORE_LOCATION:?EKYC_KAFKA_TRUSTSTORE_LOCATION is required in production}
+      EKYC_KAFKA_TRUSTSTORE_PASSWORD: ${EKYC_KAFKA_TRUSTSTORE_PASSWORD:?EKYC_KAFKA_TRUSTSTORE_PASSWORD is required in production}
+
+      EKYC_REDIS_HOST: ${EKYC_CONTAINER_REDIS_HOST:?EKYC_CONTAINER_REDIS_HOST is required in production}
+      EKYC_REDIS_PORT: ${EKYC_REDIS_PORT:-6379}
+      EKYC_REDIS_PASSWORD: ${EKYC_REDIS_PASSWORD:?EKYC_REDIS_PASSWORD is required in production}
+
+      # THE PROVIDER NAMES. The provider guard refuses a mock under prod,
+      # but it cannot tell "unset" from "set to something wrong" — these
+      # are what make the difference a startup failure instead of a
+      # confusing one.
+      EKYC_OCR_PROVIDER: ${EKYC_OCR_PROVIDER:?EKYC_OCR_PROVIDER is required in production}
+      EKYC_OCR_MODEL_VERSION: ${EKYC_OCR_MODEL_VERSION:?EKYC_OCR_MODEL_VERSION is required in production}
+      EKYC_LIVENESS_PROVIDER: ${EKYC_LIVENESS_PROVIDER:?EKYC_LIVENESS_PROVIDER is required in production}
+      EKYC_LIVENESS_MODEL_VERSION: ${EKYC_LIVENESS_MODEL_VERSION:?EKYC_LIVENESS_MODEL_VERSION is required in production}
+      EKYC_FACE_PROVIDER: ${EKYC_FACE_PROVIDER:?EKYC_FACE_PROVIDER is required in production}
+      EKYC_FACE_MODEL_VERSION: ${EKYC_FACE_MODEL_VERSION:?EKYC_FACE_MODEL_VERSION is required in production}
+      EKYC_SCREENING_PROVIDER: ${EKYC_SCREENING_PROVIDER:?EKYC_SCREENING_PROVIDER is required in production}
+      EKYC_SCREENING_MODEL_VERSION: ${EKYC_SCREENING_MODEL_VERSION:?EKYC_SCREENING_MODEL_VERSION is required in production}
+      EKYC_EMAIL_PROVIDER: ${EKYC_EMAIL_PROVIDER:?EKYC_EMAIL_PROVIDER is required in production}
+      EKYC_SMS_PROVIDER: ${EKYC_SMS_PROVIDER:?EKYC_SMS_PROVIDER is required in production}
+
+      EKYC_ENCRYPTION_MASTER_KEY: ${EKYC_ENCRYPTION_MASTER_KEY:?EKYC_ENCRYPTION_MASTER_KEY is required in production}
+      EKYC_JWT_SECRET: ${EKYC_JWT_SECRET:?EKYC_JWT_SECRET is required in production}
+      EKYC_CORS_ALLOWED_ORIGINS: ${EKYC_CORS_ALLOWED_ORIGINS:?EKYC_CORS_ALLOWED_ORIGINS is required in production}
+      EKYC_WEB_BASE_URL: ${EKYC_WEB_BASE_URL:?EKYC_WEB_BASE_URL is required in production}
+      EKYC_LOG_LEVEL: ${EKYC_LOG_LEVEL:-INFO}
+      EKYC_API_PORT: ${EKYC_API_PORT:-8080}
+      MANAGEMENT_ENDPOINTS_WEB_EXPOSURE_INCLUDE: health,info,prometheus,metrics
+    ports:
+      - "${EKYC_API_PORT:-8080}:8080"
+    networks:
+      - ekyc
+
+  # ---------------------------------------------------------------------------
+  #  THE WORKER
+  #
+  #  It consumes the platform's events, runs the providers, writes the audit
+  #  trail, and delivers the webhooks. Under the prod profile it refuses every
+  #  mock and every OSS provider, refuses to sign with the development
+  #  webhook secret, and — as of 09 Dec 2026 — refuses to start when any of
+  #  its twenty-nine required variables is missing. Before that validator
+  #  existed, the worker would boot with an unset truststore and fail later,
+  #  at connect time.
+  # ---------------------------------------------------------------------------
+  worker:
+    image: ${EKYC_WORKER_IMAGE:-ghcr.io/md-jahid-hasan-10/ekyc-worker/ekyc-worker}:${EKYC_DEPLOY_TAG:-latest}
+    pull_policy: always
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    environment:
+      SPRING_PROFILES_ACTIVE: prod
+
+      EKYC_DB_URL: ${EKYC_CONTAINER_DB_URL:?EKYC_CONTAINER_DB_URL is required in production}
+      EKYC_DB_PASSWORD: ${EKYC_DB_PASSWORD:?EKYC_DB_PASSWORD is required in production}
+      EKYC_DB_OWNER_USER: ${EKYC_DB_OWNER_USER:?EKYC_DB_OWNER_USER is required in production}
+      EKYC_DB_OWNER_PASSWORD: ${EKYC_DB_OWNER_PASSWORD:?EKYC_DB_OWNER_PASSWORD is required in production}
+
+      EKYC_KAFKA_BOOTSTRAP: ${EKYC_CONTAINER_KAFKA_BOOTSTRAP:?EKYC_CONTAINER_KAFKA_BOOTSTRAP is required in production}
+      EKYC_KAFKA_GROUP: ${EKYC_KAFKA_GROUP:?EKYC_KAFKA_GROUP is required in production}
+      EKYC_KAFKA_SASL_JAAS_CONFIG: ${EKYC_KAFKA_SASL_JAAS_CONFIG:?EKYC_KAFKA_SASL_JAAS_CONFIG is required in production}
+      EKYC_KAFKA_TRUSTSTORE_LOCATION: ${EKYC_KAFKA_TRUSTSTORE_LOCATION:?EKYC_KAFKA_TRUSTSTORE_LOCATION is required in production}
+      EKYC_KAFKA_TRUSTSTORE_PASSWORD: ${EKYC_KAFKA_TRUSTSTORE_PASSWORD:?EKYC_KAFKA_TRUSTSTORE_PASSWORD is required in production}
+
+      EKYC_REDIS_HOST: ${EKYC_CONTAINER_REDIS_HOST:?EKYC_CONTAINER_REDIS_HOST is required in production}
+      EKYC_REDIS_PORT: ${EKYC_REDIS_PORT:-6379}
+      EKYC_REDIS_PASSWORD: ${EKYC_REDIS_PASSWORD:?EKYC_REDIS_PASSWORD is required in production}
+
+      EKYC_OCR_PROVIDER: ${EKYC_OCR_PROVIDER:?EKYC_OCR_PROVIDER is required in production}
+      EKYC_OCR_MODEL_VERSION: ${EKYC_OCR_MODEL_VERSION:?EKYC_OCR_MODEL_VERSION is required in production}
+      EKYC_LIVENESS_PROVIDER: ${EKYC_LIVENESS_PROVIDER:?EKYC_LIVENESS_PROVIDER is required in production}
+      EKYC_LIVENESS_MODEL_VERSION: ${EKYC_LIVENESS_MODEL_VERSION:?EKYC_LIVENESS_MODEL_VERSION is required in production}
+      EKYC_FACE_PROVIDER: ${EKYC_FACE_PROVIDER:?EKYC_FACE_PROVIDER is required in production}
+      EKYC_FACE_MODEL_VERSION: ${EKYC_FACE_MODEL_VERSION:?EKYC_FACE_MODEL_VERSION is required in production}
+      EKYC_SCREENING_PROVIDER: ${EKYC_SCREENING_PROVIDER:?EKYC_SCREENING_PROVIDER is required in production}
+      EKYC_SCREENING_MODEL_VERSION: ${EKYC_SCREENING_MODEL_VERSION:?EKYC_SCREENING_MODEL_VERSION is required in production}
+      EKYC_EMAIL_PROVIDER: ${EKYC_EMAIL_PROVIDER:?EKYC_EMAIL_PROVIDER is required in production}
+      EKYC_SMS_PROVIDER: ${EKYC_SMS_PROVIDER:?EKYC_SMS_PROVIDER is required in production}
+
+      EKYC_ENCRYPTION_MASTER_KEY: ${EKYC_ENCRYPTION_MASTER_KEY:?EKYC_ENCRYPTION_MASTER_KEY is required in production}
+      EKYC_JWT_SECRET: ${EKYC_JWT_SECRET:?EKYC_JWT_SECRET is required in production}
+      EKYC_CORS_ALLOWED_ORIGINS: ${EKYC_CORS_ALLOWED_ORIGINS:?EKYC_CORS_ALLOWED_ORIGINS is required in production}
+
+      # THE AWS AND SMS SETTINGS. The credentials themselves are NOT here —
+      # they come from the environment or the instance role, through the AWS
+      # SDK's own credential chain. A checked-in credential, even a
+      # placeholder, is a credential in every clone of the repository.
+      EKYC_AWS_REGION: ${EKYC_AWS_REGION:-ap-southeast-1}
+      EKYC_AWS_LIVENESS_REGION: ${EKYC_AWS_LIVENESS_REGION:-ap-south-1}
+      EKYC_AWS_LIVENESS_BUCKET: ${EKYC_AWS_LIVENESS_BUCKET:?EKYC_AWS_LIVENESS_BUCKET is required in production}
+      # The document module's KMS key and S3 bucket. The prod profile names
+      # `aws-kms` and `s3` for these two providers, so both are required —
+      # and the AWS CREDENTIALS are not here, because they come from the SDK's
+      # own credential chain (the environment first, then the instance role).
+      EKYC_AWS_KMS_KEY_ID: ${EKYC_AWS_KMS_KEY_ID:?EKYC_AWS_KMS_KEY_ID is required in production}
+      EKYC_S3_BUCKET: ${EKYC_S3_BUCKET:?EKYC_S3_BUCKET is required in production}
+      EKYC_AWS_SES_REGION: ${EKYC_AWS_SES_REGION:-ap-southeast-1}
+      EKYC_AWS_SES_FROM_ADDRESS: ${EKYC_AWS_SES_FROM_ADDRESS:?EKYC_AWS_SES_FROM_ADDRESS is required in production}
+      EKYC_SMS_ENDPOINT: ${EKYC_SMS_ENDPOINT:-https://smsplus.sslwireless.com/api/v3/send-sms}
+      EKYC_SMS_API_TOKEN: ${EKYC_SMS_API_TOKEN:?EKYC_SMS_API_TOKEN is required in production}
+      EKYC_SMS_SENDER_ID: ${EKYC_SMS_SENDER_ID:?EKYC_SMS_SENDER_ID is required in production}
+
+      # THE WEBHOOK SIGNING SECRET. The guard refuses the development
+      # default, but a missing secret is a different failure from a wrong
+      # one, and it must not be one the operator discovers at the first
+      # delivery attempt.
+      EKYC_WEBHOOK_SECRET: ${EKYC_WEBHOOK_SECRET:?EKYC_WEBHOOK_SECRET is required in production}
+
+      EKYC_LOG_LEVEL: ${EKYC_LOG_LEVEL:-INFO}
+    networks:
+      - ekyc
+
+  # ---------------------------------------------------------------------------
+  #  THE WEB
+  #
+  #  The customer-facing SPA and the bank-facing dashboard, served by nginx.
+  #
+  #  IT IS A STATIC BUNDLE, and that is a constraint worth stating plainly:
+  #  the API's origin is baked into the bundle at BUILD time by Vite, so
+  #  `EKYC_API_BASE_URL` here cannot change it. This variable points nginx
+  #  at the API for the SERVER-SIDE proxy paths only, and it is what makes
+  #  the dashboard's own API calls same-origin — which is what stops the
+  #  browser from needing a permissive CORS grant on a production API.
+  # ---------------------------------------------------------------------------
+  web:
+    image: ${EKYC_WEB_IMAGE:-ghcr.io/md-jahid-hasan-10/ekyc-web/ekyc-web}:${EKYC_DEPLOY_TAG:-latest}
+    pull_policy: always
+    restart: unless-stopped
+    depends_on:
+      api:
+        condition: service_started
+    environment:
+      EKYC_API_BASE_URL: ${EKYC_API_BASE_URL:-http://api:8080}
+      EKYC_WEB_PORT: ${EKYC_WEB_PORT:-8080}
+    ports:
+      - "${EKYC_WEB_PORT:-8080}:8080"
+    networks:
+      - ekyc

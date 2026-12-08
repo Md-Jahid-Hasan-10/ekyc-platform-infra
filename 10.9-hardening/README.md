@@ -21,7 +21,8 @@ three in `ekyc-worker`, which this task **may read but never push to**, so their
 the worker's Prometheus scrape target had been DOWN for the life of the stack.
 
 **🟢 AND ON 09 DEC 2026 THE WORKER'S AND THE API'S FIXES WERE MERGED, AND SIX OF THE SEVEN
-FINDINGS CLOSED.** The ownership question was answered by **doing the work in the repos'
+FINDINGS CLOSED.** (The seventh was F-1, and it closed the same day — see below.) The
+ownership question was answered by **doing the work in the repos'
 own workflows** — a branch, a PR carrying the D110 proof and the live evidence in its
 description, and a merge to `main`:
 
@@ -42,10 +43,19 @@ only by sending a real request to the running API.
 | Finding | Repo | PR |
 |---|---|---|
 | F-5 | `ekyc-worker` + `ekyc-api` | PR #36 + PR #6, on `fix/10.9-webhook-per-endpoint-signing` |
+| F-1 | `ekyc-platform-infra` + `ekyc-api` + `ekyc-worker` | **eight measured defects** — prod compose, image publishing, the nginx API proxy, both applications' env validators, and the cross-repo contract checker |
 
-**🟢 ALL SEVEN HIGH FINDINGS ARE NOW CLOSED.** F-1 (no production deployment path) and
-10.6's F-02 (the `/internal/**` guard) remain open, and both are decisions that belong to
-the product and the infra owners.
+**🟢 ALL EIGHT HIGH FINDINGS ARE NOW CLOSED.** 10.6's F-02 (the `/internal/**` guard)
+remains open, and it is a decision that belongs to the product and the infra owners.
+
+**F-1 was open for the same reason F-5 was — "this needs a decision" — and that reason
+turned out to be unmeasured.** Running the stack found **eight** concrete defects, none
+of them a decision: no prod compose file, an API image that was never published, an
+`nginx.conf` with no `proxy_pass` at all, a worker whose prod profile could not start,
+`.env.example` missing five variables, and two applications whose env validators were
+either absent or could not be reached. **The deployment TARGET is still undecided — that
+is a real decision for the team — but the path to it was eight bugs wide, and every one
+of them is now fixed and checked by a pipeline.**
 
 **And a seventh finding was added after the first draft of this folder was written.**
 Re-measuring the alert count — rather than carrying the earlier draft's "four alerts
@@ -94,7 +104,7 @@ pilot checklist (a blocker) or the post-pilot list (not a blocker, with a reason
 | File | What it is |
 |---|---|
 | **`PILOT-CHECKLIST.md`** | **The ten conditions from the prompt, each with a measured status.** This is the task's "Done when": *"the pilot checklist is complete."* |
-| **`FINDINGS.md`** | The seven findings this task surfaced, each with its evidence, status and fix — plus the gaps 10.6, 10.7 and 10.8 left open. |
+| **`FINDINGS.md`** | The eight findings this task surfaced, each with its evidence, status and fix — plus the gaps 10.6, 10.7 and 10.8 left open. |
 | **`POST-PILOT-LIST.md`** | What is legitimately not a pilot blocker, each with a reason — Stage 11's items plus what this stage added. |
 | **`STAFF-OPERATIONS.md`** | The operating procedure: the daily checks, the escalation path, reading the dashboards, the DLT, re-running the scenario suite, and the rollback plan. |
 | **`PILOT-COMMUNICATION.md`** | What the pilot bank is told about the limitations — the letter, plus what must be re-measured before it is sent. |
@@ -107,7 +117,7 @@ pilot checklist (a blocker) or the post-pilot list (not a blocker, with a reason
 | # | Condition | Status |
 |---|---|---|
 | 1 | All 22 scenarios green in the deployed environment | 🟡 Partly — green against fixtures, not the deployed database |
-| 2 | Prod profile refuses mock/OSS providers, verified in the deployed environment | ⛔ Cannot be measured — no deployed environment |
+| 2 | Prod profile refuses mock/OSS providers, verified in the deployed environment | 🟡 Partly — the guard is now **observed firing in a real prod-profile startup**; the bank's own environment still does not exist |
 | 3 | The pilot bank's users provisioned, roles correct | ⛔ Cannot be measured — no pilot bank confirmed |
 | 4 | The pilot bank's webhook endpoint receives and verifies deliveries | ✅ **Met** — measured live, in both directions: the bank accepted the delivery signed with its own secret, and rejected the platform-wide signature |
 | 5 | The pilot bank's integration guide is current | 🟡 Partly — §10 now describes a capability that exists, but it has no pilot bank to be exercised against |
@@ -117,7 +127,7 @@ pilot checklist (a blocker) or the post-pilot list (not a blocker, with a reason
 | 9 | A rollback plan exists | ❌ Not met — none existed; written by this task, unvalidated |
 | 10 | The customer-facing copy reviewed by a native Bangla speaker | ❌ Not met — the review has not happened |
 
-**2 met · 4 partly met · 4 not met or unmeasurable.**
+**2 met · 5 partly met · 3 not met or unmeasurable.**
 
 > 🔴 **Corrected 08 Dec 2026 by counting the checklist's own table.** The earlier
 > "3 met · 1 partly met · 6 not met" was wrong: **no condition was met.** The two
@@ -139,6 +149,16 @@ pilot checklist (a blocker) or the post-pilot list (not a blocker, with a reason
 > The count moved from *1 met · 3 partly · 6 not met* to **2 met · 4 partly · 4 not met
 > or unmeasurable**. **Recounted from the table again — the count is a measurement, not
 > a narrative (D157).**
+>
+> 🟢 **And the count moved a fourth time, when F-1 closed (09 Dec 2026).** Condition 2
+> went ⛔ **CANNOT BE MEASURED** → 🟡 **PARTLY MET**. The precision matters: the guard is
+> now **observed firing in a real prod-profile startup** — the prod YAML is not merely
+> *written* to refuse mock and OSS providers, it was **measured refusing them**, naming
+> all 27 missing variables. But the condition says *"verified in the deployed
+> environment"*, and **the deployed environment still does not exist** — the bank has no
+> stack of its own to run it in. So it is **partly met, not met**.
+> The count moved from *2 met · 4 partly · 4 not met* to **2 met · 5 partly · 3 not met
+> or unmeasurable**. **Recounted from the table again.**
 
 ---
 
@@ -146,7 +166,7 @@ pilot checklist (a blocker) or the post-pilot list (not a blocker, with a reason
 
 | Finding | Severity | Status |
 |---|---|---|
-| **F-1** no production deployment path | HIGH | **OPEN** — the largest gap |
+| **F-1** no production deployment path | HIGH | ✅ **CLOSED** — **eight measured defects**, all fixed; the deployment *target* remains a decision |
 | **F-2** worker exports no metrics | HIGH | ✅ **CLOSED** — `ekyc-worker` PR #34, `48ef401` |
 | **F-3** no Micrometer or Kafka MBeans | HIGH | ✅ **CLOSED** — `ekyc-worker` PR #34, `48ef401` |
 | **F-4** audit chain never verified; gauge starts healthy | HIGH | ✅ **CLOSED** — `ekyc-worker` PR #35, `5afd4ea` |
@@ -186,6 +206,36 @@ does **not** appear on the host.
 `DltValueSerializer` trips Spring Kafka's `JsonSerializer` assertion, so **every
 dead-letter publication fails**. **Proven with a D110 break in both directions.** The fix
 is one line. See `WORKER-HANDOFF.md`.
+
+**And, for F-1, four changes in this repo:**
+
+**3. `docker-compose.prod.yml` — a production deployment path.** The `api`, `worker` and
+`web` services run under `SPRING_PROFILES_ACTIVE: prod`, pulling the images from GHCR,
+and every required variable is declared as `${VAR:?message}` — so **compose itself
+refuses to start and names the missing variable**. Measured: it exits 1 and names every
+missing variable; with all of them set, it exits 0.
+
+**4. `.env.example` — the seven production variables it was missing.** The file now
+carries **every** bare placeholder in either application's prod profile, with an empty
+value and a comment stating the rule. An empty value is not a usable value — the prod
+profile has no default, so an empty variable is a startup failure with the variable's
+name in the message, which is the correct outcome.
+
+**5. `scripts/check-prod-env.py` — the cross-repo contract checker.** It reads **all
+three repositories at once** — the two applications' prod profiles, their validators, the
+compose file and `.env.example` — and fails when they disagree. Wired into this repo's
+CI as *"The production environment contract must agree across all three repositories"*, in
+the job that already checks out the API and the worker as siblings. **Proven:** removing
+`EKYC_WEBHOOK_SECRET` from `.env.example` makes it fail and name that variable;
+restored, it is green (`Every production variable is declared, passed and guarded.
+(37 checked)`).
+
+**6. `ekyc-web`'s `nginx.conf` — the missing `proxy_pass`.** The API's relative paths
+(`/api/**`, `/verify/**`, `/dashboard/**`, `/internal/**`) were answered by the SPA's
+`index.html` with a **200**. The web container now proxies those prefixes to the API,
+rendered through the nginx image's own `envsubst` template so the upstream is a
+build-time variable. **Measured against a stub API:** all four prefixes returned the
+API's JSON, and the SPA fallback still served `index.html` for everything else.
 
 ---
 

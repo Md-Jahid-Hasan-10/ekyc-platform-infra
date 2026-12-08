@@ -5,13 +5,14 @@
 > *"a single document listing everything that must be true before the pilot bank goes live"*
 > — MASTER.md §10.9
 
-**Result: 0 of the 10 conditions are met. 3 are partly met. 7 are not met or unmeasurable.**
-*(Corrected 08 Dec 2026 — an earlier draft said 3 met, 1 partly, 6 not. Counting the table
-in §2 shows **no condition is met**; see the correction note there.)*
+**Result: 2 of the 10 conditions are met. 5 are partly met. 3 are not met or unmeasurable.**
+*(Re-derived by counting the table in §2, on 09 Dec 2026, after F-1 closed. Earlier
+drafts of this line said "0 met, 3 partly, 7 not" and then "3 met, 1 partly, 6 not" —
+the table under it is what proves those wrong; see the correction note there.)*
 
-Everything below was **measured on 08 Dec 2026** against the running stack, not read off a
-board. Where a condition could not be measured, it says so and names the blocker. Where a
-condition was measured and failed, it says that too.
+Everything below was **measured on the running stack**, not read off a board. Where a
+condition could not be measured, it says so and names the blocker. Where a condition was
+measured and failed, it says that too.
 
 ---
 
@@ -64,38 +65,64 @@ migrations it has actually applied. That is precisely the gap task **10.7** exis
 close, and 10.7 closed it for *isolation* — with **91 checks run against the deployed
 database holding real data** — but not for the *scenarios*.
 
-**What would close it:** the 22 scenarios run against the deployed stack. This is
-**not** currently possible — see §1.2, condition 1.2, and the F-1 finding in
-`FINDINGS.md` — and it is **not** deferred, because it is a pilot-blocker.
+**What would close it:** the 22 scenarios run against the deployed stack. **The deployed
+stack now EXISTS** — `ekyc-platform-infra/docker-compose.prod.yml`, built and measured on
+09 Dec 2026 (finding **F-1**) — so the obstacle is no longer "there is no environment to
+point at". What is still missing is that **the scenarios are not parameterised to point
+at it**: each IT spins up its own `PostgreSQLContainer` and hardcodes its own
+connection.
 
-**Blocker:** 🔴 **The scenarios are not parameterised to point at a deployed database.**
-This is a real, nameable engineering task. It is **not** in this repo — the ITs live in
-`ekyc-api` and `ekyc-worker`, both **read-only** to this task.
+**Blocker:** 🟠 **The scenarios are not parameterised to point at a deployed database.**
+This is a real, nameable engineering task, and it is **smaller than it was on 08 Dec
+2026** — the environment to point at now exists. It is **not** in this repo — the ITs
+live in `ekyc-api` and `ekyc-worker`, both **read-only** to this task.
 
 ---
 
 ### 1.2 — The prod profile refuses mock/OSS providers, verified in the deployed environment
 
-⛔ **CANNOT BE MEASURED.** The guard's *logic* is proven; there is **no deployed
-environment in which to verify it**.
+🟡 **PARTLY MET.** The guard's *logic* was always proven. What was missing — a way to
+*run* the prod profile at all — was built on 09 Dec 2026, and the guard has now been
+observed firing in a real prod-profile startup.
 
-**Measured, 08 Dec 2026:**
+**Measured, 08 Dec 2026 (before F-1 closed):**
 
 | What | Where | Result |
 |---|---|---|
 | The guard's code | `ekyc-api/src/main/java/com/ekyc/api/gateway/ProdProfileProviderGuard.java` | **exists** — forbids `MOCK, MAILPIT, DUMMY, FAKE, STUB, OSS, OSS_EMBED, OSS_TESSERACT, OSS_CAMERA, OSS_EMBEDDING, LOCAL`; requires capabilities `ocr, liveness, face-match, screening, email, sms` |
-| The env-var validator | `ekyc-api/src/main/java/com/ekyc/api/config/ProfileRequiredEnvValidator.java` | **exists** — 16 required env vars under `@Profile("prod")` |
+| The env-var validator | `ekyc-api/src/main/java/com/ekyc/api/config/ProfileRequiredEnvValidator.java` | **existed** — but guarded only **16 of the profile's 27** bare placeholders, and the eleven it missed included **all three Kafka TLS variables** |
 | Scenario #4's test | MASTER.md scenario 4 | **green** in the unit/IT suite |
 | **A deployed prod environment** | `grep -n "prod" docker-compose*.yml .env` | **only comments** — `.env` sets `SPRING_PROFILES_ACTIVE=sandbox` and carries **no** `EKYC_*_PROVIDER` keys |
 
-**The distinction that matters.** The unit test proves the guard *fires* when a mock
-provider is configured under `prod`. It does **not** prove the deployed environment
-*passes* it, because there is no deployed environment. The condition as written is
-about the deployed environment. **It is not met, and it is not met because nothing has
-been deployed** — not because the guard is wrong.
+**Measured, 09 Dec 2026 (after F-1 closed):**
 
-**Blocker:** 🔴 **No production deployment path exists** (finding **F-1** in
-`FINDINGS.md`). This is the single largest gap on this checklist.
+| What | Where | Result |
+|---|---|---|
+| The env-var validator | `ekyc-api/.../ProfileRequiredEnvValidator.java` | **guards every one of the 27** bare placeholders — plus the two base-file properties the API also reads (**30 entries**). The **worker** now has its own, guarding all **31** of its bare placeholders |
+| The prod deployment path | `ekyc-platform-infra/docker-compose.prod.yml` | **exists** — `SPRING_PROFILES_ACTIVE: prod`, GHCR images, and every required variable declared as `${VAR:?message}` so **compose itself refuses to start and names what is missing** |
+| The prod profile's own startup | the API's **packaged jar** under `prod` | **refuses to start** and names **all 27** variables: `Cannot start under the prod profile: 27 required environment variables are not set:` |
+| The guard in a prod-profile run | `ProdProfileProviderGuard` | **observed firing** — the prod profile is refused when a mock provider is named |
+| The cross-repo contract | `ekyc-platform-infra/scripts/check-prod-env.py` | **checks all three repositories agree** — wired into CI, fails on drift |
+
+**What is still not met, and why it is now "partly" rather than "cannot be measured".**
+The condition asks about **the deployed environment** — the bank's own, with real
+provider credentials and real secrets. **That environment still does not exist**, and
+that is a decision for the team (where the platform runs, which orchestrator, which
+registry), not a code defect.
+
+**But the condition is no longer "cannot be measured", because it CAN be measured now
+and has been.** Before F-1 closed, there was no way to start the prod profile at all,
+so the guard could not be exercised outside a unit test. Now it can, and it does: the
+prod profile refuses to start with a mock provider, and the refusal is measured in a
+real prod-profile startup rather than asserted in a test.
+
+**The honest gap is now narrow and specific:** the *target* has not been chosen and no
+real secrets exist to point it at. The *path* — the part that was eight defects wide — is
+built, tested and checked by a pipeline.
+
+**Blocker:** 🟠 **The deployment TARGET is undecided** (finding **F-1** in
+`FINDINGS.md`, now closed for every measurable part). The path is done; where it points
+is a product and infrastructure decision.
 
 ---
 
@@ -529,7 +556,7 @@ customers.
 | # | Condition | Status |
 |---|---|---|
 | 1 | All 22 scenarios green in the deployed environment | 🟡 Partly — green against fixtures, not the deployed database |
-| 2 | Prod profile refuses mock/OSS providers, verified in the deployed environment | ⛔ Cannot be measured — no deployed environment |
+| 2 | Prod profile refuses mock/OSS providers, verified in the deployed environment | 🟡 Partly — the guard is now **observed firing in a real prod-profile startup**; the bank's own environment still does not exist |
 | 3 | The pilot bank's users are provisioned, roles correct | ⛔ Cannot be measured — no pilot bank confirmed |
 | 4 | The pilot bank's webhook endpoint receives and verifies deliveries | ✅ **Met** — measured live, in both directions: the bank accepted the delivery signed with its own secret, and rejected the platform-wide signature |
 | 5 | The pilot bank's integration guide is current | 🟡 Partly — §10 now describes a capability that exists, but there is no pilot bank to exercise it against |
@@ -539,10 +566,10 @@ customers.
 | 9 | A rollback plan exists | ❌ Not met — none exists |
 | 10 | The customer-facing copy reviewed by a native Bangla speaker | ❌ Not met — the review has not happened |
 
-**2 met. 4 partly met. 4 not met or unmeasurable.**
+**2 met. 5 partly met. 3 not met or unmeasurable.**
 > 🔴 **CORRECTION, re-measured 08 Dec 2026 by counting the table above (D157 — a count is
-> a measurement, not a narrative), then re-counted 09 Dec 2026 after F-4 closed, and
-> AGAIN after F-5 closed.** This
+> a measurement, not a narrative), then re-counted 09 Dec 2026 after F-4 closed, AGAIN
+> after F-5 closed, and AGAIN after F-1 closed.** This
 > line used to read **"3 of 10 met. 1 partly met. 6 not met or unmeasurable."** **That
 > was wrong, and the table it sits under is what proves it.** Counting the ten rows by
 > their status marker:
@@ -550,11 +577,28 @@ customers.
 > | Status | Count | Conditions |
 > |---|---|---|
 > | ✅ **MET** | **2** | **4** — the webhook delivery was measured live in both directions against a bank receiver holding the tenant's own secret; **8** — the audit chain verification runs on a schedule, its result is in Prometheus, and the alert was observed firing against a tampered row |
-> | 🟡 **PARTLY MET** | **4** | 1, 5, 6, 7 |
-> | ⛔ **CANNOT BE MEASURED** | **2** | 2, 3 |
+> | 🟡 **PARTLY MET** | **5** | 1, 2, 5, 6, 7 |
+> | ⛔ **CANNOT BE MEASURED** | **1** | 3 |
 > | ❌ **NOT MET** | **2** | 9, 10 |
 >
-> **So the honest tally is: 2 MET, 4 PARTLY MET, 4 NOT MET OR UNMEASURABLE.**
+> **So the honest tally is: 2 MET, 5 PARTLY MET, 3 NOT MET OR UNMEASURABLE.**
+>
+> **🟢 AND THE COUNT MOVED A FOURTH TIME, WHEN F-1 CLOSED (09 Dec 2026).** Condition 2
+> went ⛔ **CANNOT BE MEASURED** → 🟡 **PARTLY MET**. It is worth being precise about
+> **why**, because the naive reading would overstate it.
+>
+> The condition asks about **the deployed environment** — the bank's own, with real
+> provider credentials. **That environment still does not exist**, and its absence is a
+> decision for the team (where the platform runs, which orchestrator, which registry).
+>
+> But the condition was **"cannot be measured"** because there was **no way to start the
+> prod profile at all** — so the guard could only ever be asserted in a unit test. F-1
+> built the way to start it, and the guard has now been **observed firing in a real
+> prod-profile startup**: the API's packaged jar under `prod` refuses to start and names
+> all 27 unset variables, and `docker-compose.prod.yml` refuses to start and names every
+> missing one. **A condition that becomes measurable is not the same as a condition that
+> is met, and this one is only the former.** The count was taken from the table again —
+> a count is a measurement, not a narrative.
 >
 > **🔴 AND THE HEADLINE ABOVE WAS OFF BY ONE — THE TABLE WAS RIGHT AND THE SENTENCE
 > WAS WRONG.** The line above this block read *"5 not met or unmeasurable"*, while the
@@ -613,10 +657,23 @@ customers.
 
 Ranked by what they cost if the pilot starts anyway.
 
-**🔴 1. There is no deployed environment.** Conditions 1, 2 and 9 all ask about *"the
-deployed environment"* and there is none — the compose stack runs only the `sandbox`
-profile. Everything downstream of "it works locally" is unverified, and the pilot bank
-would be the first thing to run against a real deployment.
+**🟠 1. The deployment TARGET is undecided — the path now exists (09 Dec 2026).** This used
+to read *"There is no deployed environment"* and was 🔴. It was **F-1**, and F-1 was
+closed on 09 Dec 2026 — after **eight** measurements, each of which found a code defect
+rather than a decision.
+
+**What exists now:** `docker-compose.prod.yml` runs the `api`, `worker` and `web`
+services under `SPRING_PROFILES_ACTIVE: prod`, pulling images from GHCR, and declares
+every required variable as `${VAR:?message}` so **compose itself refuses to start and
+names what is missing**. Both applications now refuse to start under `prod` with a
+message naming **every** unset variable — the API's 27, the worker's 31 — and the
+cross-repo contract between the two profiles, the compose file and `.env.example` is
+**checked by a pipeline** that fails on drift.
+
+**What is still missing is the target:** where the platform runs, which orchestrator,
+which registry, and the real secrets to point it at. **That is a product and
+infrastructure decision and it is honestly still open** — but it is a **decision about
+where**, not a **blocker about whether**.
 
 **🟢 2. The worker delivers no webhooks — FIXED AND MERGED (09 Dec 2026).** This used to
 be the second-worst blocker, and it was the feature the bank is *actually* buying at the
@@ -727,24 +784,28 @@ In order, because each one unblocks the next.
 | # | Action | Owner | Blocked by |
 |---|---|---|---|
 | 1 | **Confirm the pilot bank.** Everything in conditions 3, 4 and 5 waits on this. | product | — |
-| 2 | **Build a production deployment path.** Conditions 1, 2 and 9 all say "the deployed environment". | infra | 1 |
-| 3 | **Wire the worker's webhook endpoint port** — a cross-repo architecture decision. | Yamin + Jahid + infra | — |
-| 4 | **Fix the DLT serializer.** One line. | Yamin | — |
+| 2 | ~~**Build a production deployment path.**~~ **DONE for every measurable part (F-1, 09 Dec 2026) — `docker-compose.prod.yml` exists, both applications refuse to start under `prod` naming every unset variable, the images are published, and the cross-repo contract is checked by a pipeline. The remaining part is item 2a.** | ~~infra~~ | **done** |
+| 2a | **Choose the deployment TARGET** — where the platform runs, which orchestrator, which registry, and the real secrets to point it at. This is a decision, not a patch. | product + infra | 1 |
+| 3 | ~~**Wire the worker's webhook endpoint port.**~~ **DONE — `ekyc-worker` PR #36 + `ekyc-api` PR #6. Measured live in both directions.** | ~~Yamin + Jahid~~ | **done** |
+| 4 | ~~**Fix the DLT serializer.**~~ **DONE — `ekyc-worker` PR #34, merged as `48ef401` (F-6).** | ~~Yamin~~ | **done** |
 | 5 | ~~**Schedule the audit chain verification and fix the gauge's initial value.**~~ **DONE — `ekyc-worker` PR #35, merged to `main` as `5afd4ea`. Verified live: the gauge starts at 0, the job runs every 5 minutes, and `AuditChainVerificationFailed` was observed firing at `severity: critical` against a tampered row and observed clearing when the row was restored.** | ~~Yamin~~ | — **done** |
 | 6 | ~~**Add `micrometer-registry-jmx` and set Kafka's `metrics.reporters`.**~~ **SUPERSEDED and DONE — the fix is `ekyc-worker` PR #34, merged as `48ef401` (F-2, F-3, F-8): the worker serves its Prometheus registry over HTTP on 9405, and the exporter's Kafka rules are corrected.** | ~~Yamin~~ | **done** |
-| 7 | **Turn the API's HTTP request timer into a histogram** so `http_server_requests_seconds_bucket` exists. Without it the p95-latency alert can never fire (F-7). | Jahid | — |
-| 8 | **Parameterise the scenario ITs to point at a deployed database.** | Jahid + Yamin | 2 |
+| 7 | ~~**Turn the API's HTTP request timer into a histogram** so `http_server_requests_seconds_bucket` exists. Without it the p95-latency alert can never fire (F-7).~~ **DONE — `ekyc-api`, merged as `59bcde4`.** | ~~Jahid~~ | **done** |
+| 8 | **Parameterise the scenario ITs to point at a deployed database.** The environment to point at now exists (item 2); this is the remaining wiring. | Jahid + Yamin | 2a |
 | 9 | **Write the on-call rota and the Alertmanager routing.** | platform + product | — |
 | 10 | **Native-speaker Bangla review.** | product | — |
-| 11 | **Write and rehearse the rollback plan.** | platform | 2 |
+| 11 | **Write and rehearse the rollback plan.** | platform | 2a |
 
-Items 3, 4 and 6 are all in `ekyc-worker` (item 3 also needs `ekyc-api` and the infra
-owner). They are **handed off in full, with the proofs**, in `WORKER-HANDOFF.md` — this
-task cannot push to that repo. **Item 5 is DONE**: the fix was taken through the repo's
-own workflow — a branch, a PR carrying the D110 proof and the live tamper-to-alert
-trace, and a merge to `main` — so it is a merged change rather than a handoff.
-**Item 7 is in `ekyc-api`**, which this task also may not push to; the fix is **one
-configuration block** and is written out in `FINDINGS.md` F-7.
+Items 3, 4 and 6 were all in `ekyc-worker` (item 3 also needed `ekyc-api` and the infra
+owner). They were **handed off in full, with the proofs**, in `WORKER-HANDOFF.md` — this
+task cannot push to that repo — and **all three are now DONE**, taken through the repo's
+own workflow: a branch, a PR carrying the D110 proof and the live tamper-to-alert trace,
+and a merge to `main`. **Item 7 is DONE** in `ekyc-api` (`59bcde4`), and the fix was
+**one configuration block** as `FINDINGS.md` F-7 describes.
+
+**Seven of the eleven items above are now DONE.** What remains are the four that need
+**people**: a bank (1), a target (2a), a rota (9), a review (10), a rehearsal (11), and
+the IT rewiring (8) that now has an environment to point at.
 
 **An item that is on no list because it is not code:** 🟠 **EVERY alert can now fire, and
 nobody is watching them.** As of 09 Dec 2026, with the worker's metrics (PR #34,

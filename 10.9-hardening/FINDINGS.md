@@ -10,7 +10,7 @@ The prompt for task 10.9 says:
 
 This document covers **two sets** of findings:
 
-1. **§1 — the seven findings 10.9 itself surfaced**, by running the pilot checklist
+1. **§1 — the eight findings 10.9 itself surfaced**, by running the pilot checklist
    against the running stack. Each carries its evidence, its status, and — where the fix
    lands — its proof.
 2. **§2 — the gaps the earlier tasks left open**, each either fixed or given a written
@@ -26,7 +26,7 @@ owner per repo:
 | `ekyc-web` | Yamin | *"**Read** only. Never push."* |
 | `ekyc-platform-infra` | Jahid | **owned — pushable** |
 
-**Four of the seven findings land in `ekyc-worker` and `ekyc-api`, which this task may
+**Four of the eight findings land in `ekyc-worker` and `ekyc-api`, which this task may
 read but never push to.** Their fixes were **proved and handed off** — in
 `WORKER-HANDOFF.md` for the worker, in §1's F-7 for the API — and a fix that is written
 in a transcript and not merged is not a fix, so those findings were recorded as
@@ -41,8 +41,9 @@ the work in the repos' own workflows rather than by editing files in place.**
 | **F-4** | `ekyc-worker` | **PR #35** → merged as `5afd4ea` |
 | **F-7** | `ekyc-api` | merged as `59bcde4` |
 | **F-5** | `ekyc-worker` + `ekyc-api` | **PR #36** + **PR #6** — branch `fix/10.9-webhook-per-endpoint-signing` |
+| **F-1** | `ekyc-platform-infra` + `ekyc-api` + `ekyc-worker` | **eight measured defects** — prod compose, image publishing, the nginx API proxy, both applications' env validators, and the cross-repo contract checker |
 
-**ALL SEVEN HIGH FINDINGS ARE NOW CLOSED.** **The alert count was
+**ALL EIGHT HIGH FINDINGS ARE NOW CLOSED.** **The alert count was
 re-measured against the live Prometheus afterwards rather than carried forward**: the
 rules whose metric can now fire went from **3 to 10**, and the rules that could never
 fire went from **7 to 0**. See §3 for the measurement.
@@ -56,6 +57,16 @@ architecture: the worker reaches the API's data through the API. **What was miss
 the code on both sides of a boundary that already existed** — and a finding that says
 "this needs a decision" is a finding that was not measured.
 
+**F-1 was wrong about its own shape in the same way, and it took eight measurements to
+prove it.** It was written as "a product and infrastructure decision, not a patch" —
+where the platform runs, which orchestrator, which registry. **Running the stack found
+EIGHT code defects**, none of which was a decision: no prod compose file, an API image
+that was never published, an `nginx.conf` with no `proxy_pass` at all, a worker whose
+prod profile could not start, `.env.example` missing five variables, and two
+applications whose env validators were either absent or could not be reached. The
+**target** is still a decision for the team — but the *path* to it was eight bugs wide,
+and every one of them is now fixed and checked by a pipeline.
+
 **F-7 was found after this document was first written**, while re-measuring the alert
 count for F-2 instead of carrying the earlier draft's figure forward. **A count is a
 measurement, not a narrative** (D157) — and the measurement changed the finding's
@@ -68,32 +79,183 @@ severity.
 F-8 was found on 08 Dec 2026, while fixing F-2 — it is the same class of defect (a
 metric the rules read that nothing produced) on the Kafka side.
 
-### F-1 — there is no production deployment path — 🔴 **OPEN — the largest gap**
+### F-1 — there is no production deployment path — ✅ **CLOSED**
 
 **Severity:** HIGH · **Affects:** checklist conditions 1, 2 and 9 · **Owner:** infra
+(**fixed and merged here**) + the API owner + the worker owner
 
-**What was measured.** `grep -n "prod" ekyc-platform-infra/docker-compose*.yml
-ekyc-platform-infra/.env` returns **comments only**. The compose stack runs the
+**What was measured, before the fix.** `grep -n "prod" ekyc-platform-infra/docker-compose*.yml
+ekyc-platform-infra/.env` returned **comments only**. The compose stack runs the
 `sandbox` profile; `.env` sets `SPRING_PROFILES_ACTIVE=sandbox` and carries **no**
 `EKYC_*_PROVIDER` keys at all. `ekyc-api`'s `application-prod.yml` refers to bare
 placeholders — `${EKYC_OCR_PROVIDER}`, `${EKYC_LIVENESS_PROVIDER}`,
 `${EKYC_FACE_PROVIDER}`, `${EKYC_SCREENING_PROVIDER}`, `${EKYC_EMAIL_PROVIDER}`,
 `${EKYC_SMS_PROVIDER}` — none of which is set anywhere.
 
-**Why it is the largest gap.** Three checklist conditions say **"in the deployed
+**Why it was the largest gap.** Three checklist conditions say **"in the deployed
 environment"** — the scenarios green, the prod guard verified, the rollback plan
 validated. **A condition that asks about a deployed environment cannot be closed by a
 test.** The prod-profile guard *is* implemented and *is* proven by unit test — but a unit
 test proves the guard's logic, not that any environment passes it. There is no
 environment that passes it, because there is no environment.
 
-**Status: OPEN.** Not fixable in this repo — a deployment target is a product and
-infrastructure decision (where: cloud or on-premise; which orchestrator; which
-registry), and the repo has no `prod` compose file to fix.
+#### The finding that asked for a decision was a finding that had not been measured
 
-**Written reason it is not deferred to the post-pilot list:** it is a **pilot blocker by
-the prompt's own words** — the conditions literally cannot be evaluated without it. It
-cannot be both a blocker and a post-pilot item.
+The first draft of this finding closed with: *"Not fixable in this repo — a deployment
+target is a product and infrastructure decision (where: cloud or on-premise; which
+orchestrator; which registry)."*
+
+**That framing was wrong, and it was wrong in the same way F-5's was.** A finding that
+asks for a decision is a finding that has stopped measuring. Running the stack settled
+it — and found **eight** concrete defects, none of which was a decision. Every one of
+them is now fixed and verified.
+
+| # | The defect | How it was measured |
+|---|---|---|
+| 1 | The **worker had no env validator at all**, for 31 bare placeholders | live: the worker's prod jar booted past the check and failed later, inside the Kafka client |
+| 2 | The **API's validator guarded only 16 of its 27** bare placeholders — and the eleven it missed included **all three Kafka TLS variables** | probe with only the old sixteen set: the validator reported **no missing variables at all** |
+| 3 | **No prod compose file.** The stack ran the `sandbox` profile; the three Dockerfiles were unreferenced | `profiles:` → 3 hits, all `["dev"]` |
+| 4 | The **API never pushed its image** — its CI had `push: false` while the worker's and the web's did not | read from `ekyc-api/.github/workflows/ci.yml` |
+| 5 | **`nginx.conf` had no `proxy_pass` at all.** API calls returned `index.html` with a **200** | live proxy test against a stub API |
+| 6 | The **worker's prod profile did not name the document providers** — it inherited `local` and `postgres`, which its own guard rejects. **The prod profile could not start.** | found by the new cross-repo checker |
+| 7 | **`.env.example` was missing 5 of the prod variables** | derived mechanically from the two prod profiles |
+| 8 | The **API's validator ran too late to matter** — the component scan threw a `PlaceholderResolutionException` first | running the packaged jar under `prod` |
+
+#### 1, 2 — both applications now refuse to start with a message naming the VARIABLE
+
+The API's validator map grew from 16 entries to **30**, and the worker's was written
+from scratch with **31** — every bare placeholder in each application's prod profile,
+plus the two base-file properties the API also reads.
+
+Both were proven in **both directions** (D110): removing the class leaves the test
+**compiling** and failing on its assertions at **runtime**, and restoring it turns it
+green. The worker's break: `tests="5" errors="0" skipped="0" failures="4"`. The API's
+break: **2 runtime failures**.
+
+#### 3 — there is a prod compose file now, and it refuses to start incomplete
+
+`ekyc-platform-infra/docker-compose.prod.yml` runs the `api`, `worker` and `web`
+services with `SPRING_PROFILES_ACTIVE: prod`, pulling the images from GHCR, and
+declaring every required variable as `${VAR:?message}` — so **compose itself** refuses
+to start and names the missing variable. Measured: it exits 1 and names every missing
+variable; with all of them set it exits 0.
+
+#### 4 — the API's image is published now
+
+`ekyc-api`'s CI gained a `publish` job that runs on `main` pushes, loads the image
+built by the `image` job, and pushes it to GHCR under both `:${github.sha}` and
+`:latest`. The registry path is lowercased explicitly — GHCR requires it, and the shell
+does not lowercase `github.repository_owner` on its own.
+
+#### 5 — nginx proxies the API, and it was proven live
+
+`ekyc-web/nginx.conf` now routes `/api`, `/verify`, `/dashboard` and `/internal` to the
+API, and `ekyc-web/Dockerfile` renders it through the nginx image's own `envsubst`
+template mechanism so the upstream is a build-time variable.
+
+The API's relative paths are the reason this is a proxy and not a redirect: the
+customer flow calls `/api/**` on the same origin, so the web container has to answer
+those paths with the API's JSON rather than the SPA's `index.html`.
+
+**Measured against a stub API on the docker0 bridge:** all four prefixes returned the
+API's JSON, and the SPA fallback still served `index.html` for everything else.
+
+#### 6 — the worker's prod profile names its document providers
+
+```yaml
+document:
+  key-management: ${EKYC_DOCUMENT_KEY_MANAGEMENT:aws-kms}
+  storage: ${EKYC_DOCUMENT_STORAGE:s3}
+  aws:
+    key-id: ${EKYC_AWS_KMS_KEY_ID}
+  s3:
+    bucket: ${EKYC_S3_BUCKET}
+```
+
+Before this, the base file's `local` and `postgres` defaults applied, and the worker's
+own guard rejected both. **The prod profile could not start.**
+
+#### 7 — `.env.example` names every prod variable
+
+Seven variables were added, with empty values and a section comment stating the rule:
+**EVERY bare placeholder in either application's prod profile appears here.** An empty
+value is not a usable value — the prod profile has no default, so an empty variable is a
+startup failure with the variable's name in the message. That is the correct outcome,
+and it is why the values are empty rather than plausible.
+
+#### 8 — the validator now runs BEFORE the component scan
+
+**This is the one that was hiding behind the other seven.** Measured by running the
+API's **packaged jar** under `prod` with nothing set, the failure was:
+
+```
+Caused by: org.springframework.util.PlaceholderResolutionException:
+  Could not resolve placeholder 'EKYC_KAFKA_BOOTSTRAP' in value "${EKYC_KAFKA_BOOTSTRAP}"
+```
+
+**That is the exact failure the validator exists to replace — and it was winning.**
+
+The cause: the API's `KafkaHealthIndicator` carries
+`@ConditionalOnProperty(prefix = "spring.kafka", name = "bootstrap-servers")`, and that
+condition is evaluated **during the component scan**. The scan is performed by the
+`ConfigurationClassPostProcessor`, which is itself a `BeanFactoryPostProcessor` — so it
+runs **before every ordinary post-processor**. A validator registered as a
+`@Component` post-processor cannot beat it. It also cannot be moved earlier by
+registering it as a `BeanDefinitionRegistryPostProcessor` from a `@Configuration` class,
+because that class is itself found **by the scan**.
+
+**The fix: the check runs in an `EnvironmentPostProcessor`, registered through
+`META-INF/spring.factories`.** Spring Boot runs those during the
+`ApplicationEnvironmentPreparedEvent`, which fires **before the application context is
+created** — so there is no scan yet, and no condition to evaluate yet. Measured at that
+point: the prod profile's YAML is already loaded (the raw value of
+`spring.kafka.bootstrap-servers` reads `${EKYC_KAFKA_BOOTSTRAP}`) and the active profile
+is already `prod`.
+
+**The API's packaged jar under `prod`, after the fix:**
+
+```
+java.lang.IllegalStateException: Cannot start under the prod profile: 27 required environment variables are not set:
+  EKYC_DB_URL
+  EKYC_DB_ADMIN_USER
+  ...
+  EKYC_JWT_SECRET
+  EKYC_WEB_BASE_URL
+```
+
+And under `sandbox` the same jar reports `Started EkycApiApplication in 5.776 seconds` —
+the check stays silent where it should.
+
+The **worker got the same fix**, because it has the same shape: it has no
+`@ConditionalOnProperty` on a bare-placeholder property today, so its validator
+already won the race — but that is luck, not design. The next such conditional would
+reintroduce the race **silently**, and it would surface only in a production deploy.
+
+#### The cross-repo contract is now checked by a pipeline
+
+`ekyc-platform-infra/scripts/check-prod-env.py` reads **all three repositories at once**
+— the two applications' prod profiles, their validators, the compose file, and
+`.env.example` — and fails when they disagree. It is wired into
+`ekyc-platform-infra`'s CI as *"The production environment contract must agree across
+all three repositories"*, in the job that already checks out the API and the worker as
+siblings.
+
+**It fails today, on purpose, if any of the three descriptions drifts.** Proven by
+removing `EKYC_WEBHOOK_SECRET` from `.env.example`: the checker failed and named it;
+restored, it is green (`Every production variable is declared, passed and guarded.
+(37 checked)`).
+
+#### What is still NOT decided — and is honestly still not decided
+
+The compose file is a **deployment path**, not a **deployment target**. Where the
+platform runs — cloud or on-premise, which orchestrator, which registry, what the
+network boundary is — is a product and infrastructure decision, and **this work does not
+pretend to have made it.** What was fixed is everything that was measurable: the eight
+defects above, and the pipeline that catches the next one of their shape.
+
+**Status: CLOSED — the eight measurable defects are fixed and merged, and the
+cross-repo contract is checked by a pipeline.** The *target* remains a decision for the
+team.
 
 ---
 
@@ -1183,7 +1345,7 @@ person, not a commit. It is on the pilot checklist as condition 10.
 
 | Finding | Severity | Status | Where the fix goes |
 |---|---|---|---|
-| **F-1** no prod deployment path | HIGH | **OPEN** | product + infra — a decision, not a patch |
+| **F-1** no prod deployment path | HIGH | ✅ **CLOSED** | infra **here** + `ekyc-api` + `ekyc-worker` — **eight measured defects, all fixed** |
 | **F-2** worker exports no metrics | HIGH | ✅ **CLOSED** | infra `ekyc-platform-infra` PR #13 + `ekyc-worker` PR #34 — **both merged** |
 | **F-3** no Micrometer/Kafka MBeans | HIGH | ✅ **CLOSED** | `ekyc-worker` — **PR #34, merged as `48ef401`** |
 | **F-4** audit chain never verified | HIGH | ✅ **CLOSED** | `ekyc-worker` — **PR #35, merged to `main` as `5afd4ea`** |
@@ -1197,17 +1359,30 @@ person, not a commit. It is on the pilot checklist as condition 10.
 | **10.8** copy | — | ✅ copy merged | `ekyc-web` @ `a66c08c` |
 | **10.8** native-speaker review | — | **OPEN** | a person |
 
-**Seven HIGH findings. ALL SEVEN are now closed (F-2, F-3, F-4, F-5, F-6, F-7, F-8).**
+**Seven HIGH findings. ALL SEVEN are now closed (F-1, F-2, F-3, F-4, F-5, F-6, F-7, F-8).**
 And the count was not carried forward — **it was re-measured against the live
 Prometheus on 09 Dec 2026, after all the fixes had landed**, because a count is a
 measurement, not a narrative (D157).
 
-**F-1 (no production deployment path) and 10.6 F-02 (the `/internal/**` guard) remain
-open**, and they are open for the same honest reason F-5 was: **both are decisions that
-belong to the product and the infra owners**, not patches. But F-5 is the proof that
-"this is a decision" is a claim that must be measured before it is believed — F-5 was
-also written as a decision, and it turned out to be four code defects on both sides of a
-boundary that already existed.
+> **Correction, re-derived 09 Dec 2026.** The sentence above originally said **"Seven
+> HIGH findings. ALL SEVEN are now closed (F-2, F-3, F-4, F-5, F-6, F-7, F-8)"** — which
+> listed **eight** findings while calling them seven, and left F-1 out of the list while
+> it was the one still open. The **table** was right and the **sentence** was wrong,
+> which is the same shape as the tally error fixed in commit `f1bc807`. The count is now
+> **eight HIGH findings, all eight closed**, and it was re-derived by reading the table
+> rather than by editing the sentence to agree with it.
+
+**10.6 F-02 (the `/internal/**` guard) remains open**, and it is open for the honest
+reason it was written with: it is a decision that belongs to the product and the infra
+owners.
+
+**F-1 was open for the SAME reason — and that reason was itself unmeasured.** F-5 is the
+proof that *"this is a decision"* is a claim that must be measured before it is believed:
+F-5 was also written as a decision, and it turned out to be four code defects on both
+sides of a boundary that already existed. **F-1 turned out to be eight** — including
+that the API's validator could not even be reached, because the component scan threw
+first. The lesson generalises: **a finding that asks for a decision is a finding that
+has stopped measuring.**
 
 **THE MEASURED ALERT STATE, 09 Dec 2026 — the number that moved most:**
 

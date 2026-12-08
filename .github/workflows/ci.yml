@@ -139,6 +139,37 @@ jobs:
       - name: Every metric the rules read must be published
         run: python3 scripts/check-rule-metrics.py
 
+      # The check that the PRODUCTION ENVIRONMENT CONTRACT agrees with itself
+      # across all three repositories.
+      #
+      # The production deployment is described in three places: the two
+      # applications' `application-prod.yml` files declare the variables they
+      # need as BARE placeholders, `docker-compose.prod.yml` passes them into
+      # the containers, and `.env.example` is where an operator is told to set
+      # them. Three descriptions of one contract, in three repositories, and
+      # no pipeline that saw more than one of them.
+      #
+      # So the gaps were real and they were invisible. Measured on 09 Dec 2026:
+      #
+      #   - the API's startup validator guarded 14 of its 27 bare
+      #     placeholders, and the three it missed were the Kafka TLS ones;
+      #   - the worker had NO validator at all, for 31 placeholders;
+      #   - the worker's prod profile did not name the document providers, so
+      #     it inherited `local` and `postgres` — which its own guard rejects.
+      #     THE PROD PROFILE COULD NOT START;
+      #   - `.env.example` was missing five of the variables.
+      #
+      # This step checks all three descriptions against each other, so the
+      # next gap of that shape is caught by a pipeline rather than by a
+      # production deploy.
+      #
+      # It needs the same two sibling checkouts the step above needs — the
+      # check reads the applications' profiles and validators, and without
+      # them it would report every variable as missing and fail the build
+      # for the wrong reason.
+      - name: The production environment contract must agree across all three repositories
+        run: python3 scripts/check-prod-env.py
+
       # The check that the dashboards agree with everything they depend on:
       # the recording rules they read, the datasources they use, and the log
       # links they carry.
