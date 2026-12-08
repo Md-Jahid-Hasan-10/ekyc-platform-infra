@@ -43,7 +43,7 @@ only by sending a real request to the running API.
 | Finding | Repo | PR |
 |---|---|---|
 | F-5 | `ekyc-worker` + `ekyc-api` | PR #36 + PR #6, on `fix/10.9-webhook-per-endpoint-signing` |
-| F-1 | `ekyc-platform-infra` + `ekyc-api` + `ekyc-worker` | **eight measured defects** — prod compose, image publishing, the nginx API proxy, both applications' env validators, and the cross-repo contract checker |
+| F-1 | `ekyc-platform-infra` + `ekyc-api` + `ekyc-worker` + `ekyc-web` | **nine measured defects** — prod compose, image publishing, the nginx API proxy, both applications' env validators, the cross-repo contract checker, and the nginx template's render |
 
 **🟢 ALL EIGHT HIGH FINDINGS ARE NOW CLOSED.** 10.6's F-02 (the `/internal/**` guard)
 remains open, and it is a decision that belongs to the product and the infra owners.
@@ -53,9 +53,12 @@ turned out to be unmeasured.** Running the stack found **eight** concrete defect
 of them a decision: no prod compose file, an API image that was never published, an
 `nginx.conf` with no `proxy_pass` at all, a worker whose prod profile could not start,
 `.env.example` missing five variables, and two applications whose env validators were
-either absent or could not be reached. **The deployment TARGET is still undecided — that
-is a real decision for the team — but the path to it was eight bugs wide, and every one
-of them is now fixed and checked by a pipeline.**
+either absent or could not be reached. **A ninth turned up the next day, in the CI smoke
+test for the fix to the nginx proxy** — the template was never rendered, because
+`/etc/nginx/conf.d` is root-owned and the container is not, so the proxy did not exist
+and every API call returned the SPA with a 200 **again**. **The deployment TARGET is still
+undecided — that is a real decision for the team — but the path to it was **nine** bugs
+wide, and every one of them is now fixed and checked by a pipeline.**
 
 **And a seventh finding was added after the first draft of this folder was written.**
 Re-measuring the alert count — rather than carrying the earlier draft's "four alerts
@@ -104,7 +107,7 @@ pilot checklist (a blocker) or the post-pilot list (not a blocker, with a reason
 | File | What it is |
 |---|---|
 | **`PILOT-CHECKLIST.md`** | **The ten conditions from the prompt, each with a measured status.** This is the task's "Done when": *"the pilot checklist is complete."* |
-| **`FINDINGS.md`** | The eight findings this task surfaced, each with its evidence, status and fix — plus the gaps 10.6, 10.7 and 10.8 left open. |
+| **`FINDINGS.md`** | The findings this task surfaced, each with its evidence, status and fix — plus the gaps 10.6, 10.7 and 10.8 left open. |
 | **`POST-PILOT-LIST.md`** | What is legitimately not a pilot blocker, each with a reason — Stage 11's items plus what this stage added. |
 | **`STAFF-OPERATIONS.md`** | The operating procedure: the daily checks, the escalation path, reading the dashboards, the DLT, re-running the scenario suite, and the rollback plan. |
 | **`PILOT-COMMUNICATION.md`** | What the pilot bank is told about the limitations — the letter, plus what must be re-measured before it is sent. |
@@ -166,7 +169,7 @@ pilot checklist (a blocker) or the post-pilot list (not a blocker, with a reason
 
 | Finding | Severity | Status |
 |---|---|---|
-| **F-1** no production deployment path | HIGH | ✅ **CLOSED** — **eight measured defects**, all fixed; the deployment *target* remains a decision |
+| **F-1** no production deployment path | HIGH | ✅ **CLOSED** — **nine measured defects**, all fixed; the deployment *target* remains a decision |
 | **F-2** worker exports no metrics | HIGH | ✅ **CLOSED** — `ekyc-worker` PR #34, `48ef401` |
 | **F-3** no Micrometer or Kafka MBeans | HIGH | ✅ **CLOSED** — `ekyc-worker` PR #34, `48ef401` |
 | **F-4** audit chain never verified; gauge starts healthy | HIGH | ✅ **CLOSED** — `ekyc-worker` PR #35, `5afd4ea` |
@@ -225,10 +228,15 @@ name in the message, which is the correct outcome.
 three repositories at once** — the two applications' prod profiles, their validators, the
 compose file and `.env.example` — and fails when they disagree. Wired into this repo's
 CI as *"The production environment contract must agree across all three repositories"*, in
-the job that already checks out the API and the worker as siblings. **Proven:** removing
+the job that already checks out the API and the worker. **Proven:** removing
 `EKYC_WEBHOOK_SECRET` from `.env.example` makes it fail and name that variable;
 restored, it is green (`Every production variable is declared, passed and guarded.
-(37 checked)`).
+(37 checked)`). **And it had to be taught the CI layout, because it only knew the
+developer's:** its first CI run failed with `MISSING FILE: …/ekyc-api/…` — the *sibling*
+shape, one level too high. The refusal was correct behaviour; the assumption was wrong.
+It now handles **both** real layouts — *inside* this repository (what CI uses) and
+*beside* it (what a developer's machine looks like) — trying **inside first**, and names
+**both** layouts when neither is present instead of dying with a `TypeError`.
 
 **6. `ekyc-web`'s `nginx.conf` — the missing `proxy_pass`.** The API's relative paths
 (`/api/**`, `/verify/**`, `/dashboard/**`, `/internal/**`) were answered by the SPA's
@@ -236,6 +244,25 @@ restored, it is green (`Every production variable is declared, passed and guarde
 rendered through the nginx image's own `envsubst` template so the upstream is a
 build-time variable. **Measured against a stub API:** all four prefixes returned the
 API's JSON, and the SPA fallback still served `index.html` for everything else.
+
+**And the fix for #6 carried #6 with it, and the CI smoke test caught it.** Moving the
+config into `/etc/nginx/templates/` is the right mechanism — but the nginx image's
+entrypoint **refuses to render** when `/etc/nginx/conf.d` is not writable, and it says so
+while **still exiting 0**:
+
+```
+20-envsubst-on-templates.sh: ERROR: /etc/nginx/templates exists, but /etc/nginx/conf.d is not writable
+```
+
+`/etc/nginx/conf.d` is owned by root in the base image and the container runs as uid
+101, so the template was **never rendered**, the proxy **did not exist**, and every API
+call returned the SPA with a **200** — **the original defect, reintroduced by the fix for
+it**. The directory is now given to the `nginx` user. **Measured after the fix:** the
+entrypoint logs the render, the rendered config contains
+`set $api_upstream "http://api:8080";`, and against a stub API the two paths are
+**distinguishable by their bodies** — `/api/v1/auth/login` returned the **stub's**
+response and `/some/route` returned the **SPA's** `index.html`. **A fix can carry the
+defect it was made for, and the only thing that finds it is running the thing.**
 
 ---
 

@@ -108,7 +108,8 @@ orchestrator; which registry)."*
 **That framing was wrong, and it was wrong in the same way F-5's was.** A finding that
 asks for a decision is a finding that has stopped measuring. Running the stack settled
 it — and found **eight** concrete defects, none of which was a decision. Every one of
-them is now fixed and verified.
+them is now fixed and verified. **A ninth turned up the next day, in the CI smoke test
+for the fix to defect 5** — and it is the same failure in a new shape.
 
 | # | The defect | How it was measured |
 |---|---|---|
@@ -120,6 +121,32 @@ them is now fixed and verified.
 | 6 | The **worker's prod profile did not name the document providers** — it inherited `local` and `postgres`, which its own guard rejects. **The prod profile could not start.** | found by the new cross-repo checker |
 | 7 | **`.env.example` was missing 5 of the prod variables** | derived mechanically from the two prod profiles |
 | 8 | The **API's validator ran too late to matter** — the component scan threw a `PlaceholderResolutionException` first | running the packaged jar under `prod` |
+| 9 | The **nginx template was never rendered** — `/etc/nginx/conf.d` is root-owned and the container runs as uid 101, so `envsubst` skipped the render and the proxy never existed | **the CI smoke test**, on the first run of the fix for defect 5 |
+
+**Defect 9 is the one that only existed *because* defect 5 was fixed, and it is worth
+stating plainly because it is the same failure in a new shape.** Moving `nginx.conf` into
+`/etc/nginx/templates/` so the API origin could come from the environment is the right
+mechanism — but the nginx image's entrypoint **refuses to render** when the output
+directory is not writable, and it says so while **still exiting 0**:
+
+```
+20-envsubst-on-templates.sh: ERROR: /etc/nginx/templates exists, but /etc/nginx/conf.d is not writable
+```
+
+So nginx came up, the template was **never rendered**, and every API call returned the
+SPA's `index.html` with a **200** — **the original defect, reintroduced by the fix for
+it**. `/etc/nginx/conf.d` is owned by root in the base image (verified with `ls -ld`
+against `nginx:alpine`) and this container runs as uid 101, so the directory has to be
+given to the `nginx` user.
+
+**Measured after the fix:** the entrypoint logs *"Running envsubst on
+`/etc/nginx/templates/default.conf.template` to `/etc/nginx/conf.d/default.conf`"*, the
+rendered config contains `set $api_upstream "http://api:8080";`, and against a stub API
+the two paths are **distinguishable by their bodies** — `/api/v1/auth/login` returned the
+**stub's** response and `/some/route` returned the **SPA's** `index.html`.
+
+**A fix can carry the defect it was made for, and the only thing that finds it is
+running the thing.**
 
 #### 1, 2 — both applications now refuse to start with a message naming the VARIABLE
 
@@ -244,6 +271,18 @@ siblings.
 removing `EKYC_WEBHOOK_SECRET` from `.env.example`: the checker failed and named it;
 restored, it is green (`Every production variable is declared, passed and guarded.
 (37 checked)`).
+
+**And the checker had to be taught the CI layout, because it only knew the developer's.**
+Its first CI run failed with `MISSING FILE: …/ekyc-api/src/main/resources/application-prod.yml`
+— the **sibling** shape, one level too high. The refusal was correct behaviour; the
+assumption was wrong. There are **two** real layouts — **inside** this repository (what
+CI uses, because `actions/checkout` with a `path:` puts the checkout under the
+workspace) and **beside** it (what a developer machine looks like) — and the checker now
+handles both, trying **inside first** so a stale sibling is never read in preference to
+the code that was just committed. **Measured, all three ways:** inside exits 0, beside
+exits 0, and with neither present it names **both** layouts it looked in instead of
+dying with a `TypeError`. **A checker that only runs in one layout is a checker that runs
+in the layout its author happened to have.**
 
 #### What is still NOT decided — and is honestly still not decided
 

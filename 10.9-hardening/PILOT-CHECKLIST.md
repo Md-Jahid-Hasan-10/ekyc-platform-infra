@@ -117,7 +117,7 @@ prod profile refuses to start with a mock provider, and the refusal is measured 
 real prod-profile startup rather than asserted in a test.
 
 **The honest gap is now narrow and specific:** the *target* has not been chosen and no
-real secrets exist to point it at. The *path* — the part that was eight defects wide — is
+real secrets exist to point it at. The *path* — the part that was **nine** defects wide — is
 built, tested and checked by a pipeline.
 
 **Blocker:** 🟠 **The deployment TARGET is undecided** (finding **F-1** in
@@ -659,7 +659,7 @@ Ranked by what they cost if the pilot starts anyway.
 
 **🟠 1. The deployment TARGET is undecided — the path now exists (09 Dec 2026).** This used
 to read *"There is no deployed environment"* and was 🔴. It was **F-1**, and F-1 was
-closed on 09 Dec 2026 — after **eight** measurements, each of which found a code defect
+closed on 09 Dec 2026 — after **nine** measurements, each of which found a code defect
 rather than a decision.
 
 **What exists now:** `docker-compose.prod.yml` runs the `api`, `worker` and `web`
