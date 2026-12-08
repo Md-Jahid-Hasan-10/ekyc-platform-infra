@@ -350,11 +350,48 @@ services:
         # because a metrics agent is missing is a platform that is down because
         # a dashboard is broken". So the flag is added here, at run time, only
         # when the jar is actually present.
-        if [ -f /opt/jmx-exporter/jmx_exporter.jar ]; then
-          export MAVEN_OPTS="-javaagent:/opt/jmx-exporter/jmx_exporter.jar=9404:/opt/jmx-exporter/jmx-exporter.yml $MAVEN_OPTS"
-          echo "The Prometheus JMX exporter is attached on port 9404."
+        if [ ! -f /opt/jmx-exporter/jmx_exporter.jar ]; then
+          echo "The Prometheus JMX exporter jar is not present; this worker will export no metrics to Prometheus."
+          exec ./mvnw spring-boot:run
         fi
-        exec ./mvnw spring-boot:run
+        # ---------------------------------------------------------------------------
+        # THE AGENT GOES ON THE FORKED JVM, NOT ON THE MAVEN ONE.
+        #
+        # MEASURED ON 08 DEC 2026. `spring-boot:run` FORKS a JVM to run the
+        # application, so there are TWO JVMs in this container:
+        #
+        #   PID 1   /opt/java/openjdk/bin/java -javaagent:/opt/jmx-exporter/...
+        #           -classpath .../maven-wrapper/... (the MAVEN process)
+        #   PID 159 /opt/java/openjdk/bin/java -XX:TieredStopAtLevel=1
+        #           -cp /app/target/classes:... (the WORKER)
+        #
+        # `MAVEN_OPTS` attaches the agent to the MAVEN JVM — the one that does not
+        # run the application. The JMX exporter reads ITS OWN JVM's MBean server,
+        # so it published the Maven JVM's MBeans and never the worker's: the
+        # exporter's own MBeans, the JDK's `java.lang` / `jvm_*` MBeans, and NOT
+        # ONE of the worker's. Measured: 44 metric families, every one JDK-
+        # internal, with ZERO `ekyc_*` metrics and `jmx_scrape_cached_beans = 0`.
+        #
+        # And it looked healthy. The scrape SUCCEEDED, Prometheus reported the
+        # target UP, the dashboards rendered — and every panel that reads a
+        # worker metric showed "No data". Every alert whose expression reads a
+        # worker metric could never fire (D160: a guard that can never fire is
+        # not a guard).
+        #
+        # `spring-boot.run.jvmArguments` is the lever that reaches the FORKED
+        # process — its own plugin descriptor documents it as "JVM arguments that
+        # should be associated with the forked process used to run the
+        # application". The `run` goal has NO `fork` parameter in Boot 3.5, so
+        # there is one JVM that runs the app and the agent belongs on it.
+        #
+        # `JAVA_TOOL_OPTIONS` would have been the alternative — it is inherited
+        # by the forked JVM — but it is inherited by BOTH JVMs, so the exporter
+        # would try to bind 9404 twice and the second bind would fail. One JVM
+        # is the honest shape here.
+        # ---------------------------------------------------------------------------
+        echo "The Prometheus JMX exporter is attached on port 9404, on the forked application JVM."
+        exec ./mvnw spring-boot:run \
+          -Dspring-boot.run.jvmArguments="-javaagent:/opt/jmx-exporter/jmx_exporter.jar=9404:/opt/jmx-exporter/jmx-exporter.yml"
     networks:
       - ekyc
 

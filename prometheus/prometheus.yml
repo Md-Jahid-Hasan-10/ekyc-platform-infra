@@ -55,16 +55,39 @@ scrape_configs:
   # config below. It has no servlet web stack, so there is nothing on an HTTP
   # port to scrape.
 
-  # The worker's metrics, via the Prometheus JMX exporter sidecar.
+  # The worker's metrics, over TWO ports.
   #
-  # The worker publishes its Micrometer registry over JMX (task 1.6's
-  # application.yml sets management.endpoints.jmx.exposure.include=*). The
-  # exporter runs as a Java agent inside the worker JVM and serves the
-  # registry as Prometheus text on port 9404 -- no HTTP stack in the worker
-  # itself, so this is the only way the numbers get out.
+  # 9404 -- the Prometheus JMX exporter, which runs as a Java agent inside the
+  # worker JVM and serves the KAFKA CLIENT's own MBeans as Prometheus text.
+  # The Kafka client registers those MBeans directly and Micrometer does not
+  # re-export them, so this is the ONLY route for them:
+  #   kafka_consumer_topic_records_lag{topic=...}
+  #   kafka_consumer_fetch_records_lag_max{client_id=...}
   #
-  # The exporter is OPTIONAL in the local stack: if the worker was started
-  # without -javaagent, this target is DOWN and the worker panels show "no
+  # 9405 -- the worker's own Micrometer registry, served by the worker's
+  # PrometheusMetricsEndpoint (the JDK's com.sun.net.httpserver, one read-only
+  # GET /metrics). This carries the platform's OWN meters:
+  #   ekyc_outbox_unpublished_rows
+  #   ekyc_dlt_depth{domain=...}
+  #   ekyc_dlt_messages_total{domain=...}
+  #   ekyc_audit_events_written_total{tenant=...}
+  #   ekyc_audit_chain_verified
+  #   ekyc_consumer_retries_total{topic=...}
+  #
+  # WHY THE PLATFORM'S METRICS CANNOT RIDE THE JMX ROUTE. Micrometer's JMX
+  # registry flattens a tagged meter into ONE MBean NAME
+  # (ekycDltMessages.domain.document), and the JMX exporter cannot turn text
+  # baked into a name back into a LABEL. Measured on the running worker before
+  # the endpoint existed: the 9404 scrape returned 49 metric families and ZERO
+  # ekyc_* series, and the recording rules that read them could never fire.
+  #
+  # Both targets carry the `deployable: ekyc-worker` label and the same
+  # job_name, so `job="ekyc-worker"` matches both. That is safe because no
+  # expression reads both: every ekyc_* metric comes from 9405 and every
+  # kafka_* metric from 9404.
+  #
+  # The 9404 target is OPTIONAL in the local stack: if the worker was started
+  # without -javaagent, that target is DOWN and the Kafka panels show "no
   # data". That is honest -- the metric genuinely is not there -- and it is
   # why the worker dashboards also carry a Loki log panel, which works
   # whether or not the exporter is attached.
@@ -72,5 +95,8 @@ scrape_configs:
     metrics_path: /metrics
     static_configs:
       - targets: ["worker:9404"]
+        labels:
+          deployable: ekyc-worker
+      - targets: ["worker:9405"]
         labels:
           deployable: ekyc-worker
