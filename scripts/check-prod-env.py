@@ -61,9 +61,29 @@ can catch the divergence.
 
 HOW IT FINDS THE REPOSITORIES
 
-The sibling directories next to this one. The script is run from this
-repository's root, and the three application repositories are checked out
-beside it -- the same shape the CI job uses.
+It looks for them in BOTH of the shapes that occur, and uses whichever it
+finds. This is not defensive programming for its own sake -- the two shapes
+are the two real ones, and guessing wrong between them is exactly the kind of
+defect this script exists to catch.
+
+  * BESIDE this repository -- `../ekyc-api`, `../ekyc-worker`. This is the
+    shape on a developer machine, where all four repositories sit in one
+    working directory.
+
+  * INSIDE this repository -- `./ekyc-api`, `./ekyc-worker`. This is the
+    shape CI uses, because `actions/checkout` with a `path:` puts the
+    checkout under the workspace, and the workspace IS this repository's
+    directory when the job checked out this repository first.
+
+THE FIRST VERSION OF THIS SCRIPT ONLY LOOKED BESIDE -- and it FAILED IN CI on
+its first run, with:
+
+    MISSING FILE: /home/runner/work/ekyc-platform-infra/ekyc-api/src/main/resources/application-prod.yml
+
+which is the sibling shape, one level too high. The failure was correct
+behaviour (the script refused to run against a missing file) and the wrong
+assumption. **A checker that only runs in one layout is a checker that runs
+in the layout its author happened to have.**
 """
 
 import os
@@ -120,14 +140,45 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 REPO_ROOT = os.path.dirname(HERE)
 WORKSPACE = os.path.dirname(REPO_ROOT)
 
-API_DIR = os.path.join(WORKSPACE, "ekyc-api")
-WORKER_DIR = os.path.join(WORKSPACE, "ekyc-worker")
 INFRA_DIR = REPO_ROOT
 
-API_PROD = os.path.join(API_DIR, "src/main/resources/application-prod.yml")
-WORKER_PROD = os.path.join(WORKER_DIR, "src/main/resources/application-prod.yml")
-API_BASE = os.path.join(API_DIR, "src/main/resources/application.yml")
-WORKER_BASE = os.path.join(WORKER_DIR, "src/main/resources/application.yml")
+
+def _find_sibling(name):
+    """Locate a sibling repository in whichever of the two real layouts it is.
+
+    INSIDE this repository first, then BESIDE it. The CI layout is the
+    inside one, so it is tried first -- and a stale sibling beside a fresh
+    checkout inside would otherwise be read in preference to the code that
+    was actually just committed.
+    """
+    inside = os.path.join(REPO_ROOT, name)
+    if os.path.isdir(inside):
+        return inside
+    beside = os.path.join(WORKSPACE, name)
+    if os.path.isdir(beside):
+        return beside
+    return None
+
+
+API_DIR = _find_sibling("ekyc-api")
+WORKER_DIR = _find_sibling("ekyc-worker")
+
+
+def _profile(repository_dir, relative):
+    """Build a path under a repository that may not have been found.
+
+    When the repository was not found, the path is built against an empty
+    base so that `os.path.exists` is False and `main()` reports the missing
+    REPOSITORY with both layouts it looked in -- rather than the script
+    dying here with a TypeError, which says nothing about what went wrong.
+    """
+    return os.path.join(repository_dir or "", relative)
+
+
+API_PROD = _profile(API_DIR, "src/main/resources/application-prod.yml")
+WORKER_PROD = _profile(WORKER_DIR, "src/main/resources/application-prod.yml")
+API_BASE = _profile(API_DIR, "src/main/resources/application.yml")
+WORKER_BASE = _profile(WORKER_DIR, "src/main/resources/application.yml")
 ENV_EXAMPLE = os.path.join(INFRA_DIR, ".env.example")
 PROD_COMPOSE = os.path.join(INFRA_DIR, "docker-compose.prod.yml")
 
@@ -171,9 +222,9 @@ ALIAS_TARGETS = {
 # The two validators, and the map each one guards. The maps are read out of
 # the source rather than imported, because these are different projects with
 # different classpaths and the point is to check the SOURCE.
-API_VALIDATOR = os.path.join(
+API_VALIDATOR = _profile(
     API_DIR, "src/main/java/com/ekyc/api/config/ProfileRequiredEnvValidator.java")
-WORKER_VALIDATOR = os.path.join(
+WORKER_VALIDATOR = _profile(
     WORKER_DIR, "src/main/java/com/ekyc/worker/config/ProfileRequiredEnvValidator.java")
 
 
@@ -255,11 +306,25 @@ def guarded_variables(path):
 def main():
     problems = []
 
+    if API_DIR is None or WORKER_DIR is None:
+        missing = []
+        if API_DIR is None:
+            missing.append("ekyc-api")
+        if WORKER_DIR is None:
+            missing.append("ekyc-worker")
+        print("MISSING REPOSITORY: %s" % ", ".join(missing))
+        print("Looked for each of them in BOTH of the two real layouts:")
+        print("  inside: %s" % os.path.join(REPO_ROOT, "<repository>"))
+        print("  beside: %s" % os.path.join(WORKSPACE, "<repository>"))
+        print("This script must run from the ekyc-platform-infra repository, with "
+              "ekyc-api and ekyc-worker checked out inside it or beside it.")
+        return 1
+
     for path in (API_PROD, WORKER_PROD, ENV_EXAMPLE, PROD_COMPOSE):
         if not os.path.exists(path):
             print("MISSING FILE: %s" % path)
             print("This script must run from the ekyc-platform-infra repository, with "
-                  "ekyc-api and ekyc-worker checked out beside it.")
+                  "ekyc-api and ekyc-worker checked out inside it or beside it.")
             return 1
 
     api_bare = bare_placeholders(API_PROD)
