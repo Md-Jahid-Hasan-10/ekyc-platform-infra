@@ -136,14 +136,48 @@ JMX_EXPORTER = _worker / "observability" / "jmx-exporter.yml"
 # Boot's own instrumentation.
 #
 # They are listed here so their absence from the sources is not reported as a
-# gap. A missing metric in this list would be a real gap: Spring Boot publishes
-# all of them, and they have been present in every Spring Boot version this
-# platform targets.
+# gap.
+#
+# 🔴 WHY THE LIST IS SPLIT, AND WHY THAT MATTERS.
+#
+# This list used to contain "http_server_requests_seconds_bucket", with the
+# comment "Spring Boot publishes all of them, and they have been present in
+# every Spring Boot version this platform targets". THAT WAS FALSE, AND IT WAS
+# NEVER MEASURED.
+#
+# Spring Boot's HTTP server timer publishes a SUMMARY by default: a _count, a
+# _sum and a _max. It publishes a _bucket series ONLY when a histogram is
+# configured -- through management.metrics.distribution.percentiles-histogram,
+# or through explicit buckets. The API configured neither, so the bucket series
+# did not exist.
+#
+# The consequence was invisible and total: the recording rule
+# ekyc:http_latency_p95:rate5m is
+#     histogram_quantile(0.95, sum by (uri, le) (rate(http_server_requests_seconds_bucket{...}[5m])))
+# and with no buckets, histogram_quantile has nothing to work with and returns
+# an empty vector. The API's p95-latency alert could never fire. And this
+# checker -- which runs in CI, on every push -- reported "Every metric the
+# recording rules read is published", because the assumption was hardcoded
+# HERE rather than checked.
+#
+# A checker that asserts a fact it has never verified is worse than no
+# checker, because it is trusted (D176). So the assumption is now gone:
+#
+#   * The metrics that Spring Boot ALWAYS publishes are listed below, and
+#     their presence is not in question.
+#   * The metrics that Spring Boot publishes ONLY UNDER A CONFIGURATION are
+#     NOT listed. They are checked against the live scrape output instead
+#     (see scrape_output_metrics), and when there is no live output to check
+#     against, they are reported as UNVERIFIABLE rather than as published.
+#
+# The honest state of the platform today: the API publishes no buckets, so
+# the latency alert is dead. Fixing it is finding F-7 in 10.9-hardening/.
 BUILT_IN_METRICS = {
-    # Spring Boot's HTTP server instrumentation.
+    # Spring Boot's HTTP server instrumentation. A SUMMARY, always present.
+    # _bucket is deliberately NOT here -- see the note above.
     "http_server_requests_seconds_count",
-    "http_server_requests_seconds_bucket",
     "http_server_requests_seconds_sum",
+    "http_server_requests_seconds_max",
     # Micrometer's JVM instrumentation.
     "jvm_memory_used_bytes",
     "jvm_memory_max_bytes",
@@ -155,6 +189,183 @@ BUILT_IN_METRICS = {
     "up",
     "scrape_samples_scraped",
 }
+
+# Metrics that a rule may read, but whose publication depends on a runtime
+# configuration rather than on code. These are only believed if the LIVE
+# scrape output shows them, OR if the deployable's own configuration says it
+# publishes them.
+#
+# http_server_requests_seconds_bucket is here because it is the one the API's
+# p95-latency rule reads, and it is the one that turned out not to be there.
+CONFIGURATION_DEPENDENT_METRICS = {
+    "http_server_requests_seconds_bucket": {
+        # The API's own configuration must enable the histogram, or the bucket
+        # series is never published.
+        #
+        # The head is the YAML nesting and the leaf is the whole dotted key,
+        # because "http.server.requests" is ONE key -- splitting the property
+        # path on "." would leave "requests" as the leaf and miss a correctly
+        # configured platform.
+        "config_head": ["management", "metrics", "distribution", "percentiles-histogram"],
+        "config_leaf": "http.server.requests",
+        # Which of the API's yml files to read.
+        "config_file": "src/main/resources/application.yml",
+        # Which repository holds it.
+        "repo": "api",
+    },
+}
+
+# The API's yml files, and which one carries the management configuration.
+#
+# The API has three: application.yml, application-sandbox.yml and
+# application-prod.yml. The management block lives in application.yml, and the
+# other two are profile overlays that do not remove it.
+API_YML = _api / "src" / "main" / "resources" / "application.yml"
+
+
+def config_publishes(metric_name):
+    """Whether the deployable's own configuration says it publishes this metric.
+
+    Returns True, False, or None when it cannot be determined.
+
+    WHY THIS EXISTS ALONGSIDE THE LIVE CHECK.
+
+    The live scrape output is the authority, and it is checked first. But CI
+    does not run the API -- it needs Postgres, Kafka and a migration set up --
+    so in CI the only thing available is the API's own configuration. That is
+    still real evidence: the histogram is a configuration switch, and the
+    switch is in a file the checker can read.
+
+    It is not as strong as the live check. A configuration that says
+    "percentiles-histogram: true" and a running platform that publishes
+    buckets are different claims. So the live check is preferred, and this
+    is the fallback -- never the other way round.
+    """
+    spec = CONFIGURATION_DEPENDENT_METRICS.get(metric_name)
+    if spec is None:
+        return None
+    if not API_YML.exists():
+        return None
+    try:
+        text = API_YML.read_text(encoding="utf-8")
+    except OSError:
+        return None
+
+    # The Spring Boot property path, as it appears in YAML.
+    #
+    # management.metrics.distribution.percentiles-histogram.http.server.requests
+    # becomes
+    #   management:
+    #     metrics:
+    #       distribution:
+    #         percentiles-histogram:
+    #           http.server.requests: true
+    #
+    # The leaf key CONTAINS A DOT -- "http.server.requests" is one key, not
+    # three. So the path cannot be split on "." naively: doing that would
+    # leave "requests" as the leaf and miss a correctly configured platform.
+    #
+    # The path is therefore given as an explicit HEAD and LEAF rather than
+    # derived by splitting. The head is the nesting, the leaf is the whole
+    # dotted key.
+    head = spec["config_head"]
+    tail = spec["config_leaf"]
+
+    import yaml
+
+    try:
+        document = yaml.safe_load(text) or {}
+    except Exception:
+        return None
+
+    node = document
+    for part in head:
+        if not isinstance(node, dict):
+            return None
+        node = node.get(part)
+        if node is None:
+            return None
+    if not isinstance(node, dict):
+        return None
+
+    value = node.get(tail)
+    if value is None:
+        return False
+
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, str):
+        return value.strip().lower() == "true"
+    return bool(value)
+
+# Where the live scrape output can be read from, if it is running.
+#
+# The API serves its own metrics on this port, and it is the API's metrics
+# that carry the buckets. The worker serves the JMX exporter's port, but the
+# worker publishes nothing that a rule reads conditionally.
+LIVE_METRICS_URLS = (
+    "http://localhost:8080/actuator/prometheus",
+    "http://localhost:9090/api/v1/label/__name__/values",
+)
+
+
+def scrape_output_metrics():
+    """The metric names the RUNNING platform actually publishes, if it is running.
+
+    Returns a set of names, or None if no live output could be read.
+
+    WHY THIS EXISTS.
+
+    The hardcoded assumption this replaces was wrong, and it hid a dead alert
+    for the life of the platform. The only way to know whether a metric is
+    really published is to look at what is really being published -- and the
+    platform publishes its own metrics on an HTTP endpoint, which costs
+    nothing to read.
+
+    Two sources are tried, in order:
+
+      1. The API's own /actuator/prometheus -- the authoritative answer for
+         what the API publishes, and the one that carries http_server_requests.
+      2. Prometheus's own label API -- the authoritative answer for what has
+         been scraped, which includes the worker and the JMX exporter.
+
+    If neither can be reached, None is returned, and the caller reports the
+    configuration-dependent metrics as UNVERIFIABLE rather than assuming them
+    to be published. "I could not check" and "it is fine" are different
+    answers, and only one of them is honest.
+    """
+    import json
+    import urllib.error
+    import urllib.request
+
+    names = set()
+
+    # 1. The API's own metrics endpoint.
+    try:
+        with urllib.request.urlopen(LIVE_METRICS_URLS[0], timeout=5) as response:
+            body = response.read().decode("utf-8", "replace")
+        for line in body.splitlines():
+            if not line or line.startswith("#"):
+                continue
+            head = line.split("{", 1)[0].split(" ", 1)[0]
+            if head:
+                names.add(head)
+    except Exception:
+        pass
+    else:
+        # The API answered. That is enough for the API's own metrics.
+        return names
+
+    # 2. Prometheus's own view of what it has scraped.
+    try:
+        with urllib.request.urlopen(LIVE_METRICS_URLS[1], timeout=5) as response:
+            payload = json.loads(response.read().decode("utf-8", "replace"))
+        for name in payload.get("data", []):
+            names.add(name)
+    except Exception:
+        return None if not names else names
+
+    return names or None
 
 # PromQL's aggregation operators. These are FUNCTIONS, not metrics: "sum by
 # (uri) (...)" aggregates a vector, and the word "sum" is never a metric name.
@@ -388,6 +599,11 @@ def metrics_read_by_rules(text):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--verbose", action="store_true", help="print every metric and where it comes from")
+    parser.add_argument(
+        "--no-live",
+        action="store_true",
+        help="skip the live scrape check and trust the source scan only",
+    )
     args = parser.parse_args()
 
     rules_text = RULES.read_text()
@@ -401,13 +617,39 @@ def main():
     published |= jmx_names(strip_yaml_comments(jmx_text))
     published |= BUILT_IN_METRICS
 
-
     read = metrics_read_by_rules(rules_text)
+
+    # The metrics whose publication depends on a runtime configuration.
+    #
+    # These are BELIEVED ONLY IF THE LIVE SCRAPE OUTPUT SHOWS THEM. If the
+    # platform is not running, they are reported as unverifiable rather than
+    # assumed -- because assuming them is what hid F-7.
+    conditional = sorted(read & set(CONFIGURATION_DEPENDENT_METRICS))
+    live = None if args.no_live else scrape_output_metrics()
+
+    unverified = []
+    if live is not None:
+        published |= live
+        # A metric the live output shows IS published, whatever the source scan
+        # thought. The live platform is the authority.
+    else:
+        # No live platform. Fall back to the deployable's own configuration,
+        # which is real evidence even though it is not the live thing.
+        for name in conditional:
+            configured = config_publishes(name)
+            if configured is True:
+                published.add(name)
+            elif configured is None:
+                unverified.append(name)
 
     if args.verbose:
         print("--- published ---")
         for name in sorted(published):
             print("  " + name)
+        if live is not None:
+            print("--- published by the RUNNING platform (live) ---")
+            for name in sorted(live):
+                print("  " + name)
         print("--- read by the rules ---")
         for name in sorted(read):
             print("  " + name)
@@ -420,6 +662,21 @@ def main():
         print(
             "\nEach of these makes a dashboard panel permanently empty. Either publish\n"
             "the metric, or fix the rule to read the name that IS published."
+        )
+        return 1
+
+    if unverified:
+        print("METRICS THAT DEPEND ON A RUNTIME CONFIGURATION, WHICH COULD NOT BE CHECKED:\n")
+        for name in unverified:
+            print("  " + name)
+        print(
+            "\nThese are only published when the platform is configured to publish them,\n"
+            "and the platform was not reachable, so this check cannot tell. Start the\n"
+            "stack and re-run, or configure the platform to publish them.\n"
+            "\nThe one that bit us: http_server_requests_seconds_bucket exists only when\n"
+            "the API's HTTP timer is configured as a HISTOGRAM. Without it the API's\n"
+            "p95-latency alert can never fire, and this script used to assume it was\n"
+            "there and pass."
         )
         return 1
 

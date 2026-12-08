@@ -181,7 +181,8 @@ whose cause is already known will escalate again tomorrow. The two causes above 
 worker's target had been DOWN for the life of the stack, and it is now UP.
 
 **But "UP" is not "has data".** With the JMX exporter attached, the worker serves
-**44 JVM-only metric families** (`jvm_memory_*`, `jvm_gc_*`, `process_*`) and
+**44 metric families in total** — **36 JVM/process** (`jvm_memory_*`, `jvm_gc_*`,
+`jvm_threads_*`, `process_*`) and **8 of the exporter's own** — with
 `jmx_scrape_cached_beans = 0`. **The worker exports no platform metrics**, because
 `ekyc-worker/pom.xml` lacks `micrometer-registry-jmx` and Kafka's `metrics.reporters` is
 empty (F-3).
@@ -194,35 +195,57 @@ empty (F-3).
 | `ekyc_*` (the worker's Micrometer gauges) | 🔴 **Empty** | `micrometer-registry-jmx` is not a dependency. |
 | `ekyc_dlt_messages_total`, `ekyc_dlt_depth` | 🔴 **Empty** | Same, plus Kafka's JMX reporter is not enabled. |
 | `ekyc_audit_chain_verified` | 🔴 **Empty** | Same — *and* the gauge would read `1` even if it were exported, because nothing verifies it (F-4). |
-| The api's `http_server_requests_*` | ✅ **Has data** | The api has `micrometer-registry-prometheus`. |
+| The api's `http_server_requests_*` | 🟡 **Partial** | `_count`, `_sum`, `_max` only — **no `_bucket`**, so no percentile can be computed (F-7). |
 | Postgres `pg_*` | ✅ **Has data** | Scraped directly. |
 
 **The operational consequence:** `ekyc-the-worker` and `ekyc-the-audit-chain` are **two
 dashboards that will show "no data"**, and the platform's own alerts for the DLT and the
-audit chain **watch metrics that do not exist**. **Four of the eleven alert rules
-therefore cannot fire.** Until F-3 is fixed, **the dashboards are not the detection
-mechanism** — §1.1's manual checks are.
+audit chain **watch metrics that do not exist**. **Seven of the eleven alert rules
+therefore cannot fire** — four because the worker exports nothing (F-2/F-3), and three
+more for reasons that have nothing to do with the worker (F-7). Until those are fixed,
+**the dashboards are not the detection mechanism** — §1.1's manual checks are.
 
 ### 3.3 — The 11 alert rules, and which can fire
 
-| Alert | Severity | Fires today? |
-|---|---|---|
-| `KafkaConsumerLagHigh` | warning | ✅ Yes |
-| `KafkaConsumerLagGrowing` | warning | ✅ Yes |
-| `OutboxBacklogGrowing` | critical | 🔴 **No** — worker metric absent |
-| `OutboxOldestEventStuck` | critical | 🔴 **No** — worker metric absent |
-| `DeadLetterMessagePresent` | critical | 🔴 **No** — worker metric absent |
-| `AuditChainVerificationFailed` | critical | 🔴 **No** — worker metric absent, *and* the gauge would read `1` anyway |
-| `ApiErrorRateHigh` | warning | ✅ Yes |
-| `ApiLatencyHigh` | warning | ✅ Yes |
-| `PostgresConnectionPoolExhausted` | critical | ✅ Yes |
-| `PostgresConnectionsNearLimit` | warning | ✅ Yes |
-| `JvmHeapPressure` | warning | ✅ Yes — the api's JVM |
+**Measured on 08 Dec 2026 by querying every rule's expression against the live
+Prometheus, and reading the API's own `/actuator/prometheus` output directly.**
 
-**Five fire. Four cannot.** The four that cannot are the four that matter most for the
-pilot — a dead-lettered message, a stuck outbox, and a broken audit chain are exactly
-the things that must not happen silently, and they are exactly the things that are
-invisible today.
+| Alert | Severity | Fires today? | Why |
+|---|---|---|---|
+| `KafkaConsumerLagHigh` | warning | 🔴 **No** | `kafka_consumer_topic_records_lag` — **0 series**, the worker never exports it |
+| `KafkaConsumerLagGrowing` | warning | 🔴 **No** | the same metric — **0 series** |
+| `OutboxBacklogGrowing` | critical | 🔴 **No** | `ekyc_outbox_unpublished_rows` — **0 series** |
+| `OutboxOldestEventStuck` | critical | 🔴 **No** | `ekyc_outbox_oldest_unpublished_age_seconds` — **0 series** |
+| `DeadLetterMessagePresent` | critical | 🔴 **No** | `ekyc_dlt_messages_total` — **0 series** |
+| `AuditChainVerificationFailed` | critical | 🔴 **No** | `ekyc_audit_chain_verified` — **0 series**, *and* the gauge would read `1` anyway |
+| `ApiErrorRateHigh` | warning | 🔴 **No** | the rule matches `status=~"5.."` — **no 5xx traffic has occurred**, so the ratio is empty |
+| `ApiLatencyHigh` | warning | 🔴 **No** | `ekyc:http_latency_p95:rate5m` — **0 series**, because the API publishes **no histogram buckets** (F-7) |
+| `PostgresConnectionPoolExhausted` | critical | ✅ **Yes** | `hikaricp_connections_pending` — live |
+| `PostgresConnectionsNearLimit` | warning | ✅ **Yes** | `hikaricp_connections_*` — live |
+| `JvmHeapPressure` | warning | ✅ **Yes** | the api's JVM — live |
+
+**Three fire. Eight do not.**
+
+> **Correction to an earlier draft of this document, which said "five fire, four
+> cannot".** The earlier claim was **not measured** — it was read off the expressions and
+> assumed. **Querying every rule against the live Prometheus is what found the truth**,
+> and the truth is worse: the two Kafka-lag alerts, the API's latency alert and the
+> API's error-rate alert were all listed as firing, and **none of them can.** A count is
+> a measurement, not a narrative (D157).
+
+**🔴 The trap that hid this: every rule reports `health: ok`.** Prometheus evaluates an
+empty result *successfully* — "the expression matched nothing" is not an error. **A
+rule's health says the rule was evaluated, not that it can fire.** Reading
+`/api/v1/rules` and seeing `ok` eleven times is exactly how seven dead alerts can sit in
+a file and look healthy.
+
+**🔴 A dormant metric and a dead rule look identical from Prometheus.** Two of the
+absent metrics — `ekyc_rate_limit_rejections_total` and
+`ekyc_journey_step_completions_total` — are **dormant, not dead**: both have live
+callers (`RateLimitFilter.java:267`, `StepEngine.java:209`) and will appear the moment
+a rate limit is rejected or a step completes. **Dormant** means the producer exists;
+**dead** means the series can never appear because no producer publishes it. **They need
+opposite responses**, and the distinction is only visible by reading the source.
 
 **Every rule carries a `runbook:` annotation** — a short, specific, useful one. That is
 the best part of the alert file and it is worth preserving.
@@ -431,6 +454,29 @@ rather than once across the whole table.
 **Measured on 08 Dec 2026: 70 API tests and 283 worker tests, 0 failures, 0 errors,
 0 skipped.**
 
+**🔴 Read the count from the XML, not the `.txt`.** The worker writes two report
+formats, and they do not agree. On 08 Dec 2026 the **`.txt` files totalled 253** while
+the **`.xml` files totalled 283** — a **30-test gap**. The gap is not two failing
+classes; it is that `OcrCorrectionServiceIT.txt` and `RiskServiceIT.txt` both report
+**`Tests run: 0`**, while their `.xml` counterparts report **13** and **17** with every
+test case present. **A `.txt` that says "Tests run: 0" and shows no failures looks
+exactly like a suite that was skipped**, and summing it undercounts by 30 (D157). Count
+from the XML:
+
+```bash
+cd ~/Projects/eKYC/ekyc-worker
+python3 - <<'PY'
+import glob, xml.etree.ElementTree as ET
+t = f = e = s = 0
+for p in glob.glob('target/failsafe-reports/TEST-*.xml'):
+    r = ET.parse(p).getroot()
+    t += int(r.get('tests', 0)); f += int(r.get('failures', 0))
+    e += int(r.get('errors', 0)); s += int(r.get('skipped', 0))
+print(f"tests={t} failures={f} errors={e} skipped={s}")
+PY
+# EXPECTED on 08 Dec 2026: tests=283 failures=0 errors=0 skipped=0
+```
+
 **Read this before you trust the result.** 🔴 **Each scenario IT spins up its own
 `PostgreSQLContainer`.** So a green run proves the *code* behaves correctly against a
 database it created itself. **It says nothing about the deployed database** — not about
@@ -616,7 +662,7 @@ with an unknown number of bugs in it.**
 | File | What it is |
 |---|---|
 | `PILOT-CHECKLIST.md` | The ten conditions, each measured. |
-| `FINDINGS.md` | The six findings, each with evidence, status and fix. |
+| `FINDINGS.md` | The seven findings, each with evidence, status and fix. |
 | `POST-PILOT-LIST.md` | What is legitimately not a pilot blocker, each with a reason. |
 | `STAFF-OPERATIONS.md` | **This document.** |
 | `PILOT-COMMUNICATION.md` | What the bank is told. |

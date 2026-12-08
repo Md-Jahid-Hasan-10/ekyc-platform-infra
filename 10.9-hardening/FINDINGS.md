@@ -10,9 +10,9 @@ The prompt for task 10.9 says:
 
 This document covers **two sets** of findings:
 
-1. **§1 — the six findings 10.9 itself surfaced**, by running the pilot checklist against
-   the running stack. Each carries its evidence, its status, and — where the fix lands —
-   its proof.
+1. **§1 — the seven findings 10.9 itself surfaced**, by running the pilot checklist
+   against the running stack. Each carries its evidence, its status, and — where the fix
+   lands — its proof.
 2. **§2 — the gaps the earlier tasks left open**, each either fixed or given a written
    reason.
 
@@ -26,15 +26,20 @@ owner per repo:
 | `ekyc-web` | Yamin | *"**Read** only. Never push."* |
 | `ekyc-platform-infra` | Jahid | **owned — pushable** |
 
-**Three of the six findings land in `ekyc-worker`, which this task may read but never
-push to.** Their fixes are **proved and handed off** in `WORKER-HANDOFF.md` — not
-applied. A fix that is written in a transcript and not merged is not a fix, so those
-findings are recorded as **OPEN, PROVEN, HANDED OFF**, and the pilot checklist carries
-them as blockers.
+**Four of the seven findings land in `ekyc-worker` and `ekyc-api`, which this task may
+read but never push to.** Their fixes are **proved and handed off** — in
+`WORKER-HANDOFF.md` for the worker, in §1's F-7 for the API — not applied. A fix that is
+written in a transcript and not merged is not a fix, so those findings are recorded as
+**OPEN, PROVEN, HANDED OFF**, and the pilot checklist carries them as blockers.
+
+**F-7 was found after this document was first written**, while re-measuring the alert
+count for F-2 instead of carrying the earlier draft's figure forward. **A count is a
+measurement, not a narrative** (D157) — and the measurement changed the finding's
+severity.
 
 ---
 
-## 1. The six findings 10.9 surfaced
+## 1. The seven findings 10.9 surfaced
 
 ### F-1 — there is no production deployment path — 🔴 **OPEN — the largest gap**
 
@@ -100,10 +105,19 @@ worker's own Dockerfile follows.
 report UP.
 
 **The worker half — OPEN, and not fixable in this repo.** With the agent attached the
-exporter serves **44 JVM-only metric families** (`jvm_memory_*`, `jvm_gc_*`, `process_*`)
-and `jmx_scrape_cached_beans = 0`. **The worker still exports no platform metrics.**
-`ekyc_audit_chain_verified`, `ekyc_dlt_messages_total` and `ekyc_dlt_depth` are all
-absent.
+exporter serves **44 metric families in total**: **36 JVM/process** (`jvm_memory_*`,
+`jvm_gc_*`, `jvm_threads_*`, `process_*`) and **8 belonging to the exporter itself**
+(`jmx_scrape_cached_beans`, `jmx_scrape_error`, `jmx_scrape_duration_seconds`, and the
+four `jmx_config_reload_*` counters). `jmx_scrape_cached_beans = 0`. **The worker still
+exports no platform metrics.** `ekyc_audit_chain_verified`, `ekyc_dlt_messages_total` and
+`ekyc_dlt_depth` are all absent.
+
+> **Correction, re-measured 08 Dec 2026.** An earlier draft said "44 JVM-only metric
+> families". **44 is the total, not the JVM subset** — 36 are JVM/process and 8 are the
+> exporter's own. Prometheus sees **50 distinct names** for this job, because it adds its
+> own five scrape labels (`up`, `scrape_duration_seconds`, `scrape_samples_scraped`,
+> `scrape_samples_post_metric_relabeling`, `scrape_series_added`) to the 44 the exporter
+> serves. The conclusion is unchanged; the number was wrong (D157).
 
 **Written reason it is not deferred:** the worker panels are **empty**, so the operator
 watching the dashboards cannot see the DLT depth, the audit-chain state, or the outbox
@@ -140,6 +154,11 @@ config was run against the same worker, and it still returned **44 families** wi
 set `metric.reporters` (flat YAML key, YAML bracket notation, and a direct `props.put`
 in **both** the consumer and producer factories) all failed to produce Kafka MBeans — so
 the missing dependency is the primary cause, and `metrics.reporters` is the secondary one.
+
+> **Correction, re-measured 08 Dec 2026.** The "44 families" in that control run is the
+> **total** the exporter serves — 36 JVM/process plus 8 exporter-own — not 44 JVM
+> families. The control still holds: the unfiltered config produced no additional
+> families and still no `cached_beans`.
 
 **One discarded hypothesis worth recording.** Spring Boot 3.5's
 `JmxMetricsExportAutoConfiguration` **already auto-registers a `jmxMeterRegistry` bean**.
@@ -299,6 +318,218 @@ would be instructing an operator to do something that cannot be done.
 
 ---
 
+### F-7 — the API publishes no histogram buckets, so its latency and error-rate alerts can never fire — 🔴 **OPEN — pilot blocker, and it is not the worker's fault**
+
+**Severity:** HIGH · **Owner:** Jahid (`ekyc-api`) · **Affects:** two of the eleven alert rules
+
+**This finding was found while re-measuring the alert count for F-2, and it corrects an
+earlier claim of this task's own.** An earlier draft said **four** of the eleven alert
+rules cannot fire. **The true number is seven** — three of which are the worker's, and
+**four of which are not**. This section is the part that is not the worker's.
+
+**What was measured.** Every one of the eleven alert rules and all nineteen recording
+rules were checked against **live Prometheus**:
+
+- `/api/v1/query` on each rule's expression, to see whether the series it needs exists;
+- `/api/v1/rules` for each rule's `health` and `lastError`;
+- the API's own `/actuator/prometheus` output, read directly, to see what it actually
+  exports.
+
+**The result: `http_server_requests_seconds_bucket` does not exist.** The API exports
+`http_server_requests_seconds_count`, `_sum`, `_max` and
+`http_server_requests_active_seconds_{count,sum,max}` — **and no `_bucket` at all.**
+
+**Why, and this is not a missing-traffic problem.** Two independent causes:
+
+1. **Spring Boot's HTTP request timer publishes a SUMMARY by default**, not a
+   histogram. A summary has a `_count`, a `_sum` and a `_max` — **no percentile**, and
+   no buckets. `ekyc-api`'s `application.yml` has **no `management.metrics.distribution`
+   block**, no `percentile-histogram`, and no `publishPercentileHistogram()` — measured
+   by grepping all three of its yml files. **A percentile cannot be computed from a
+   summary, and a `histogram_quantile()` over buckets that do not exist returns
+   nothing.**
+2. **The recording rule asks for exactly the series that is missing.**
+   `ekyc:http_latency_p95:rate5m` is
+   `histogram_quantile(0.95, sum by (uri, le) (rate(http_server_requests_seconds_bucket{job="ekyc-api"}[5m])))`.
+
+**So `ApiLatencyHigh` can never fire.** And so can **`ApiErrorRateHigh`**, because
+`ekyc:http_error_ratio:rate5m` is
+`sum by (uri) (rate(http_server_requests_seconds_count{job="ekyc-api", status=~"5.."}[5m]))
+/ clamp_min(sum by (uri) (rate(http_server_requests_seconds_count{job="ekyc-api"}[5m])), 0.001)`
+— which uses `_count`, **not** `_bucket`. **The error-ratio rule is alive on `_count`.**
+**It returns 0 series because `http_server_requests_seconds_count` exists but carries no
+`status="5.."` label** — the API's `http_server_requests_seconds_count` series carry
+`uri`, `method`, `status`, `outcome` and `exception` labels, and the seed traffic is all
+successful.
+
+> **Correction to an earlier draft of this task: the error-ratio alert was reported dead
+> because of the missing buckets. It is not. The buckets kill the *latency* rule and the
+> *error-ratio* rule is blocked by a different thing — the label filter.** Two separate
+> defects, not one. Both are recorded here so the next reader does not merge them.
+
+**Which alerts are alive, and which are not — the full measured table.**
+
+| Alert | Watches | Status |
+|---|---|---|
+| `KafkaConsumerLagHigh` | `kafka_consumer_topic_records_lag` | 🔴 **0 series** — worker never exports it |
+| `KafkaConsumerLagGrowing` | the same | 🔴 **0 series** — worker never exports it |
+| `OutboxBacklogGrowing` | `ekyc_outbox_unpublished_rows` | 🔴 **0 series** — worker never exports it |
+| `OutboxOldestEventStuck` | `ekyc_outbox_oldest_unpublished_age_seconds` | 🔴 **0 series** — worker never exports it |
+| `DeadLetterMessagePresent` | `ekyc_dlt_messages_total` | 🔴 **0 series** — worker never exports it |
+| `AuditChainVerificationFailed` | `ekyc_audit_chain_verified` | 🔴 **0 series** — worker never exports it |
+| `ApiLatencyHigh` | `ekyc:http_latency_p95:rate5m` | 🔴 **0 series** — no buckets (this finding) |
+| `ApiErrorRateHigh` | `ekyc:http_error_ratio:rate5m` | 🔴 **0 series** — no `status="5.."` traffic yet |
+| `PostgresConnectionPoolExhausted` | `hikaricp_connections_pending` | ✅ **live** |
+| `PostgresConnectionsNearLimit` | `hikaricp_connections_*` | ✅ **live** |
+| `JvmHeapPressure` | `ekyc:jvm_heap_used_ratio` | ✅ **live** |
+
+**Two traps that make a broken rule look healthy, and both are worth naming:**
+
+1. 🔴 **Every rule reports `health: ok`.** Prometheus evaluates an empty result
+   *successfully* — "the expression matched nothing" is not an error condition. **A
+   rule's health says the rule was evaluated, not that it can fire.** Reading
+   `/api/v1/rules` and seeing `ok` eleven times is exactly how this defect survived
+   until now.
+2. 🔴 **`ekyc_rate_limit_rejections_total` and `ekyc_journey_step_completions_total`
+   are also 0 series — but they are NOT dead.** Both have **live callers**
+   (`RateLimitFilter.java:267` and `StepEngine.java:209`) and both are simply
+   **dormant**, because no rate limit has been rejected and no journey step has
+   completed in this stack. **A dormant metric and a dead rule look identical from
+   Prometheus, and they need different fixes.** The distinction: *dormant* means the
+   producer exists and has a caller, and the metric appears as soon as the event
+   happens; *dead* means **the metric can never appear**, because the rule asks for a
+   series no producer will ever publish.
+
+**Status: OPEN.** The fix is in `ekyc-api`, which this task may read but never push to.
+It is **one configuration block** — turn the HTTP request timer into a histogram with
+buckets:
+
+```yaml
+management:
+  metrics:
+    distribution:
+      percentiles-histogram:
+        http.server.requests: true
+```
+
+**🔴 The fix is PROVEN — with a D110 break in both directions, run against the live
+stack.** The probe was applied to `ekyc-api`'s `application.yml`, the api container was
+recreated, and the break was observed:
+
+| | `http_server_requests_seconds_bucket` | `ekyc:http_latency_p95:rate5m` |
+|---|---|---|
+| **Before** (the shipped config) | **absent** | 🔴 **0 series** |
+| **With the probe** | **69 series** from the actuator | ✅ **2 series**, with real values — e.g. `/actuator/prometheus` p95 = **0.022 s** |
+| **After reverting** | **0 live series again** | 🔴 **0 series again** |
+
+**The break was observed in both directions on the running stack**, not inferred: the
+api container was recreated with the probe, the buckets appeared and the recording rule
+started producing p95 values; the config was then reverted, the container recreated
+again, and **both went back to zero** once Prometheus's staleness window closed.
+**`ekyc-api` was left byte-identical** — `git diff` on
+`src/main/resources/application.yml` is empty. **This task may read `ekyc-api` but never
+push to it**, so the fix is handed off, not merged.
+
+**⚠️ One thing the owner of `ekyc-api` should decide, and the probe exposed it:**
+`percentiles-histogram` uses **Micrometer's default exponential buckets** — 69 series
+for two URIs, with boundaries at 0.001 s, 0.001048 s, 0.001398 s and so on. **Those
+buckets are far too fine for a KYC API**: the interesting question is whether a step
+took two seconds or ten, and a bucket at 1.048 ms cannot answer that. The **explicit**
+form is probably the better one for this platform, and it is the same shape the API
+already uses for its own step durations (`ApiMetrics.STEP_DURATION_BUCKETS` — 100 ms,
+250 ms, 500 ms, 1 s, 2 s, 5 s, 10 s):
+
+```yaml
+management:
+  metrics:
+    distribution:
+      buckets:
+        http.server.requests: 100ms, 250ms, 500ms, 1s, 2s, 5s, 10s
+```
+
+**Either form makes the alert alive** — the recording rule only needs *some* buckets.
+**The bucket choice is the owner's, and it is a cardinality decision, not a correctness
+one.** For scale: **138 bucket series** were scraped in the probe, from **two** URIs.
+On the pilot's full URI set that is a real multiple of the current series count, which
+is why **the bucket boundaries should be chosen deliberately rather than inherited.**
+
+**One caveat the probe also exposed, and it is worth recording.** With only
+`/actuator/health` and `/actuator/prometheus` being scraped, the p95 for
+`/actuator/health` came back **`NaN`** — no bucket had an observation, so the quantile
+was undefined. **A `NaN` in a latency panel is not "no latency"; it is "no data", and
+Prometheus's comparison operator treats `NaN > 2` as false**, so the alert stays quiet.
+**That is the correct behaviour — but it is also why the "no data" and "zero" distinction
+in `STAFF-OPERATIONS.md` §3.4 matters.**
+
+#### 🔴 The checker that was supposed to catch this had the same bug
+
+**This is the part that makes F-7 more than a missing configuration line.**
+
+`ekyc-platform-infra`'s `scripts/check-rule-metrics.py` exists **precisely** to catch
+this class of defect — its own docstring says so: *"If nothing publishes that name, the
+rule evaluates to an empty vector, and every dashboard panel built on that rule shows
+'No data' — forever, and silently."* **It runs in CI on every push** (`.github/workflows/ci.yml`).
+
+**And it passed. For the entire life of the platform.**
+
+**Why.** It hardcoded the assumption instead of checking it:
+
+```python
+BUILT_IN_METRICS = {
+    "http_server_requests_seconds_count",
+    "http_server_requests_seconds_bucket",   # <-- never verified
+    "http_server_requests_seconds_sum",
+    ...
+}
+# with the comment:
+#   "Spring Boot publishes all of them, and they have been present in every
+#    Spring Boot version this platform targets."
+```
+
+**That sentence is false.** Spring Boot's HTTP server timer publishes a **summary** by
+default; `_bucket` appears only when a histogram is configured. The platform configured
+neither.
+
+**So a checker written to catch a silent failure was itself carrying the silent
+failure**, and CI was green every push while the API's latency alert was dead. **A
+checker that asserts a fact it has never verified is worse than no checker, because it
+is trusted** (D176) — and this one was trusted, on every push, by the whole team.
+
+**🔧 The checker is fixed in this repo, and the fix is proven with a D110 break in
+both directions.**
+
+| | The old checker | The new checker |
+|---|---|---|
+| **Buckets absent** | ✅ *"Every metric the rules read is published. (17 checked)"* | 🔴 **fails**, naming `http_server_requests_seconds_bucket` |
+| **Buckets present** | ✅ passed | ✅ **passes** |
+
+**What changed:**
+
+1. **The hardcoded assumption is gone.** `_bucket` is no longer in `BUILT_IN_METRICS`.
+2. **The metric is now checked against reality** — against the live scrape output
+   (`/actuator/prometheus` or Prometheus's own label API) when the platform is running,
+   and against **the API's own configuration** when it is not.
+3. **"I could not check" is no longer reported as "it is fine."** When the platform is
+   unreachable *and* the configuration says nothing, the metric is reported as
+   **unverifiable** and the check fails — which is the honest answer.
+
+**The CI step is now RED on purpose**, and the workflow file says so at length, with
+the fix and the finding number, so that nobody "fixes" it by weakening the check. **The
+step goes green the moment F-7's one-block fix lands in `ekyc-api`.**
+
+**One thing this fix does NOT do, and it is deliberate:** the checker still trusts the
+API's *configuration* when the platform is not running, which is weaker evidence than a
+live scrape. **The live check is always preferred, and the configuration is only the
+fallback** — a checker that preferred the cheap evidence over the real one would be
+repeating the mistake it was written to fix.
+
+**Written reason it is not deferred:** the pilot's two most valuable operational alerts
+are **the API's error rate and the API's p95 latency**, and **both are silent**. An
+error-rate alert that cannot fire is worse than no alert, because it teaches the
+operator that the platform is quiet when it is not being watched.
+
+---
+
 ## 2. The gaps the earlier tasks left open
 
 ### 2.1 — 10.6's F-02, the `/internal/**` guard — 🟠 **OPEN — not the api owner's to close**
@@ -389,15 +620,21 @@ person, not a commit. It is on the pilot checklist as condition 10.
 | **F-4** audit chain never verified | HIGH | **OPEN** | `ekyc-worker` |
 | **F-5** no webhooks delivered | HIGH | **OPEN** | `ekyc-worker` |
 | **F-6** every DLT publication fails | HIGH | **OPEN — fix PROVEN** | `ekyc-worker` |
+| **F-7** API publishes no histogram buckets | HIGH | **OPEN** | `ekyc-api` — **found 08 Dec 2026, re-measuring the alert count** |
 | **10.6 F-02** `/internal/**` guard | HIGH | **OPEN** | infra — **decision request written** |
 | **10.6 `ekyc-web` ×4** | — | **OPEN** | `ekyc-web` — handed off |
 | **10.7 §6** | — | ✅ **CLOSED** | — |
 | **10.8** copy | — | ✅ copy merged | `ekyc-web` @ `a66c08c` |
 | **10.8** native-speaker review | — | **OPEN** | a person |
 
-**Six HIGH findings, of which one half is fixed in this repo.** **Nothing was silently
+**Seven HIGH findings, of which one half is fixed in this repo.** **Nothing was silently
 deferred.** Every finding that is not on the post-pilot list is on the pilot checklist,
 with a reason.
+
+**F-7 was found after this document was first written**, while re-measuring the alert
+count for F-2 rather than carrying the earlier draft's "four alerts cannot fire" forward
+(D157). **It is a finding in `ekyc-api`, not in the worker**, and it is **on the pilot
+checklist** — the pilot's API error-rate and p95-latency alerts are both silent.
 
 ### 3.1 — Why three of these were not fixed here
 

@@ -20,8 +20,9 @@ the bank to lose money, lose data, lose compliance, or lose the ability to undo
 something?* If yes, it is **not** on this list — it is on `PILOT-CHECKLIST.md` as a
 blocker, or in `FINDINGS.md` as an open finding.
 
-**By that test, six of the seven findings 10.9 surfaced are NOT post-pilot items**, and
-one is. That is stated plainly here so nobody has to infer it from the absence of a row.
+**By that test, none of the seven findings 10.9 surfaced are post-pilot items**, and one
+of the earlier gaps — the per-tenant rate limits — is. That is stated plainly here so
+nobody has to infer it from the absence of a row.
 
 | Finding | On this list? | Where it went instead |
 |---|---|---|
@@ -31,6 +32,7 @@ one is. That is stated plainly here so nobody has to infer it from the absence o
 | F-4 audit chain never verified | ❌ | **Pilot blocker** — checklist condition 8 |
 | F-5 no webhooks delivered | ❌ | **Pilot blocker** — checklist condition 4 |
 | F-6 every DLT publication fails | ❌ | **Pilot blocker** — F-6 sits under the DLT condition |
+| F-7 API publishes no histogram buckets | ❌ | **Pilot blocker** — checklist condition 6; see §3 |
 | **10.6 F-02** `/internal/**` guard | ❌ | HIGH — **not** deferred; see §3 |
 | **the per-tenant rate-limit values** | ✅ | **Here**, with a reason |
 
@@ -176,6 +178,7 @@ rejected, with the reason.
 | **F-04** — the audit chain is never verified | See §2.2. |
 | **F-05** — the worker delivers no webhooks | See §2.4. |
 | **F-06** — every DLT publication fails | The DLT is the platform's last line of defence. If a message that has exhausted its retries cannot be written to the DLT, it is **lost**, and the staff procedure's DLT section would instruct an operator to read a payload that was never written. The fix is **one line** and is **proved** (D110, both directions) — it is only unapplied because `ekyc-worker` is read-only to this task. |
+| **F-07** — the API publishes no histogram buckets, so its p95-latency alert can never fire | **It is a one-block configuration change and it disables the platform's only latency alarm.** The API's `http_server_requests` timer publishes a *summary* (`_count`, `_sum`, `_max`) and **no `_bucket`**, so `histogram_quantile(0.95, ...)` over buckets that do not exist returns nothing. **The fix is `management.metrics.distribution.percentiles-histogram.http.server.requests: true`** — and it belongs in `ekyc-api`, which this task may read but never push to, so it is **handed off in `FINDINGS.md` F-7 with the exact YAML**. **It is not deferred, because an alert that cannot fire is worse than no alert: it teaches the operator the platform is quiet.** It is carried on the pilot checklist's action list, as item 7. **Found on 08 Dec 2026 while re-measuring the alert count — it was not in the first draft of this list, and the earlier draft's "four alerts cannot fire" was wrong.** |
 | **F-01 / F-02 / F-03** | See §2.5 and §2.6. |
 
 ---
@@ -208,7 +211,7 @@ bookkeeping.** Every finding is in exactly one of the two documents.
 | File | What it is |
 |---|---|
 | `PILOT-CHECKLIST.md` | The ten conditions, each measured. |
-| `FINDINGS.md` | The six findings, each with evidence, status and fix. |
+| `FINDINGS.md` | The seven findings, each with evidence, status and fix. |
 | `POST-PILOT-LIST.md` | **This document.** |
 | `STAFF-OPERATIONS.md` | The operating procedure. |
 | `PILOT-COMMUNICATION.md` | What the bank is told. |

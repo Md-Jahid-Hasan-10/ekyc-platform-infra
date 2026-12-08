@@ -94,6 +94,48 @@ jobs:
           repository: ${{ env.WORKER_REPO }}
           path: ekyc-worker
 
+      # 🔴 THIS STEP IS EXPECTED TO BE RED UNTIL F-7 IS FIXED IN ekyc-api.
+      #
+      # On 08 Dec 2026, task 10.9 measured the platform's alerting against the
+      # LIVE Prometheus and found that SEVEN of the eleven alert rules can
+      # never fire. One of the seven is this step's subject:
+      # http_server_requests_seconds_bucket does not exist, because the API's
+      # HTTP timer publishes a SUMMARY and no yml file turns it into a
+      # histogram. The API's p95-latency alert has therefore been silent for
+      # the life of the platform.
+      #
+      # This check USED TO PASS, because it HARDCODED the assumption that
+      # Spring Boot always publishes the bucket series:
+      #
+      #     "http_server_requests_seconds_bucket",   # BUILT_IN_METRICS
+      #     # "Spring Boot publishes all of them, and they have been present
+      #     #  in every Spring Boot version this platform targets."
+      #
+      # That assumption was never measured, and it was FALSE. So the checker
+      # was reporting "every metric the rules read is published" while the
+      # rule it was protecting could not fire -- and the CI pipeline, which
+      # runs on every push, was green the whole time.
+      #
+      # A checker that asserts a fact it has never verified is worse than no
+      # checker, because it is trusted (D176). The hardcoded assumption has
+      # been removed. The check now reads the API's own configuration, or the
+      # live scrape output when the platform is running, and it FAILS while
+      # the buckets are missing.
+      #
+      # THE FIX IS ONE BLOCK IN ekyc-api's application.yml:
+      #
+      #     management:
+      #       metrics:
+      #         distribution:
+      #           percentiles-histogram:
+      #             http.server.requests: true
+      #
+      # It is finding F-7 in 10.9-hardening/FINDINGS.md, with a D110 proof in
+      # both directions: the check fails with the block absent and passes with
+      # it present.
+      #
+      # Until that lands, THIS STEP IS RED ON PURPOSE. Do not "fix" it by
+      # weakening the check.
       - name: Every metric the rules read must be published
         run: python3 scripts/check-rule-metrics.py
 

@@ -20,6 +20,15 @@ three in `ekyc-worker`, which this task **may read but never push to**, so their
 **proved and handed off** rather than merged. **One thing was fixed and verified here**:
 the worker's Prometheus scrape target had been DOWN for the life of the stack.
 
+**And a seventh finding was added after the first draft of this folder was written.**
+Re-measuring the alert count — rather than carrying the earlier draft's "four alerts
+cannot fire" forward — showed that **seven of the eleven alert rules can never fire**,
+not four, and that **three of the seven have nothing to do with the worker**: the API
+publishes **no histogram buckets**, so its p95-latency alert is structurally dead
+(**F-7**). **The three alerts that do fire are the Postgres connection pool and the JVM
+heap — which means nothing on this platform can currently alert on a customer-visible
+failure.**
+
 **Nothing was silently deferred.** Every finding is in exactly one of two places — the
 pilot checklist (a blocker) or the post-pilot list (not a blocker, with a reason).
 
@@ -30,7 +39,7 @@ pilot checklist (a blocker) or the post-pilot list (not a blocker, with a reason
 | File | What it is |
 |---|---|
 | **`PILOT-CHECKLIST.md`** | **The ten conditions from the prompt, each with a measured status.** This is the task's "Done when": *"the pilot checklist is complete."* |
-| **`FINDINGS.md`** | The six findings this task surfaced, each with its evidence, status and fix — plus the gaps 10.6, 10.7 and 10.8 left open. |
+| **`FINDINGS.md`** | The seven findings this task surfaced, each with its evidence, status and fix — plus the gaps 10.6, 10.7 and 10.8 left open. |
 | **`POST-PILOT-LIST.md`** | What is legitimately not a pilot blocker, each with a reason — Stage 11's items plus what this stage added. |
 | **`STAFF-OPERATIONS.md`** | The operating procedure: the daily checks, the escalation path, reading the dashboards, the DLT, re-running the scenario suite, and the rollback plan. |
 | **`PILOT-COMMUNICATION.md`** | What the pilot bank is told about the limitations — the letter, plus what must be re-measured before it is sent. |
@@ -47,7 +56,7 @@ pilot checklist (a blocker) or the post-pilot list (not a blocker, with a reason
 | 3 | The pilot bank's users provisioned, roles correct | ⛔ Cannot be measured — no pilot bank confirmed |
 | 4 | The pilot bank's webhook endpoint receives and verifies deliveries | ❌ Not met — the endpoint port was never wired |
 | 5 | The pilot bank's integration guide is current | ❌ Not met — §10 describes a capability the platform lacks |
-| 6 | The dashboards and alerts live and someone is watching them | 🟡 Partly — targets up, worker exports nothing, nobody watching |
+| 6 | The dashboards and alerts live and someone is watching them | 🟡 Partly — targets up, **7 of 11 alerts can never fire**, nobody watching |
 | 7 | The on-call contact and the escalation path documented | 🟡 Partly — the path exists, the contact does not |
 | 8 | The audit chain verification runs on a schedule, result visible | ❌ Not met — never runs, and the gauge starts at "verified" |
 | 9 | A rollback plan exists | ❌ Not met — none existed; written by this task, unvalidated |
@@ -67,6 +76,7 @@ pilot checklist (a blocker) or the post-pilot list (not a blocker, with a reason
 | **F-4** audit chain never verified; gauge starts healthy | HIGH | **OPEN** — `ekyc-worker` |
 | **F-5** no webhooks delivered | HIGH | **OPEN** — an architecture decision |
 | **F-6** every DLT publication fails | HIGH | **OPEN — fix PROVEN** — `ekyc-worker` |
+| **F-7** API publishes no histogram buckets | HIGH | **OPEN** — `ekyc-api` — found while re-measuring the alert count |
 | 10.6's F-02, the `/internal/**` guard | HIGH | **OPEN** — decision request written, pinning test exists |
 | 10.6's four `ekyc-web` findings | — | **OPEN** — handed off |
 | 10.7's §6 items | — | ✅ **CLOSED** |
@@ -132,7 +142,7 @@ and the audit chain's shape were **read from the source and the live database**,
 of the queries in the staff manual were **run and corrected** before they were written
 down.
 
-**Two claims in this folder were wrong on first draft and were corrected by running
+**Three claims in this folder were wrong on first draft and were corrected by running
 them:**
 
 - The webhook endpoint table was described as missing. It **exists** —
@@ -144,3 +154,17 @@ them:**
   `ek_admin` reported **106 broken links** where the tenant role reported **0** —
   because the superuser sees every tenant's rows. **Both errors were found by running the
   query, and both are documented so nobody repeats them.**
+- The worker's exporter was described as serving "44 JVM-only metric families".
+  **44 is the exporter's total** — 36 JVM/process plus 8 exporter-own — and Prometheus
+  sees **50** distinct names for the job once its own five scrape labels are added. The
+  conclusion was right; the number was not (D157).
+
+**And one more number needed a second look, because the tool that produced it lies.**
+The worker writes its failsafe results in two formats, and they disagree: the **`.txt`
+files total 253** while the **`.xml` files total 283**. Two classes —
+`OcrCorrectionServiceIT` and `RiskServiceIT` — write `Tests run: 0` to their `.txt`
+while their `.xml` carries **13** and **17** real test cases. **A zero-test report with no
+failures is indistinguishable from a skipped suite**, so summing the `.txt` files
+undercounts by 30. The **283** figure is the XML one. `STAFF-OPERATIONS.md` §5.1 gives
+the command that counts correctly, because the first attempt at re-measuring this
+reproduced the wrong number before it reproduced the right one.

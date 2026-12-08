@@ -45,7 +45,14 @@ met.
 | Suite | Command | Result |
 |---|---|---|
 | API scenarios | `./mvnw test -Dtest='*ScenariosIT' -DfailIfNoTests=false` (11 classes) | **70 tests, 0 failures, 0 errors, 0 skipped** |
-| Worker integration | `./mvnw verify` (failsafe reports, 08 Dec 2026 13:37) | **283 tests, 0 failures, 0 errors, 0 skipped** |
+| Worker integration | `./mvnw verify` (failsafe **XML** reports, 08 Dec 2026 13:37) | **283 tests, 0 failures, 0 errors, 0 skipped** |
+
+> **Count the worker's XML, not its `.txt`.** The two formats disagree: the `.txt` files
+> total **253** and the `.xml` files total **283**. Two classes write
+> `Tests run: 0` to their `.txt` while their `.xml` holds 13 and 17 real test cases —
+> a zero-test report with no failures is indistinguishable from a skipped suite, and
+> summing the `.txt` files undercounts by 30. **283 is the XML count.** The command is
+> in `STAFF-OPERATIONS.md` §5.1.
 
 **Why that does not close the condition.** Each scenario IT spins up its own
 `PostgreSQLContainer`. So the green run proves the *code* behaves correctly against a
@@ -198,8 +205,9 @@ dev compose override bypassed the worker's own Dockerfile, so the `-javaagent` w
 attached. This task attaches it (see `docker-compose.override.yml`).
 
 **But attaching the exporter was necessary, not sufficient.** With the agent attached the
-exporter serves **44 JVM-only metric families** (`jvm_memory_*`, `jvm_gc_*`,
-`process_*`) and `jmx_scrape_cached_beans = 0`. **The worker exports no platform metrics.**
+exporter serves **44 metric families in total** — **36 JVM/process** (`jvm_memory_*`,
+`jvm_gc_*`, `jvm_threads_*`, `process_*`) and **8 of the exporter's own** — with
+`jmx_scrape_cached_beans = 0`. **The worker exports no platform metrics.**
 
 **Why, measured:** `ekyc-worker/pom.xml` has `micrometer-registry-prometheus` and
 `spring-boot-starter-actuator` but **not** `micrometer-registry-jmx`; and Kafka's
@@ -213,7 +221,17 @@ and the worker panels show *no data* even though the target is UP.
 Alertmanager configuration** and **no on-call roster**. So an alert fires into a file
 that nobody reads.
 
-**Blocker:** 🔴 **Nobody is watching the dashboards**, and the worker panels are empty.
+**🔴 And most of them could not fire anyway.** Measured on 08 Dec 2026 by querying every
+rule's expression against the live Prometheus: **seven of the eleven alerts can never
+fire.** Four because the worker exports nothing; two Kafka-lag alerts for the same
+reason; **the API's p95-latency alert because the API publishes no histogram buckets**
+(F-7); and the API's error-rate alert because no 5xx traffic has ever occurred. **Every
+rule reports `health: ok`** — Prometheus evaluates an empty result successfully, so a
+dead rule looks healthy in `/api/v1/rules`. The full table is in `FINDINGS.md` F-7 and
+`STAFF-OPERATIONS.md` §3.3.
+
+**Blocker:** 🔴 **Nobody is watching the dashboards**, the worker panels are empty, and
+**eight of the eleven alerts are silent.**
 
 ---
 
@@ -357,7 +375,7 @@ customers.
 | 3 | The pilot bank's users are provisioned, roles correct | ⛔ Cannot be measured — no pilot bank confirmed |
 | 4 | The pilot bank's webhook endpoint receives and verifies deliveries | ❌ Not met — the endpoint port was never wired |
 | 5 | The pilot bank's integration guide is current | ❌ Not met — §10 describes a capability the platform lacks |
-| 6 | The dashboards and alerts are live and someone is watching them | 🟡 Partly — targets up, worker exports nothing, nobody watching |
+| 6 | The dashboards and alerts are live and someone is watching them | 🟡 Partly — targets up, **seven of the eleven alerts can never fire**, nobody watching |
 | 7 | The on-call contact and the escalation path are documented | 🟡 Partly — the path exists, the contact does not |
 | 8 | The audit chain verification runs on a schedule and its result is visible | ❌ Not met — never runs, and the gauge starts at "verified" |
 | 9 | A rollback plan exists | ❌ Not met — none exists |
@@ -383,6 +401,14 @@ Both are severed today — one at an endpoint port that was never wired, one at 
 **🔴 3. There is no pilot bank.** Conditions 3, 4 and 5 all name one, and the guide's
 own §13 says so. This is a business blocker; the engineering blockers above are the ones
 that would still be there when the bank arrives.
+
+**🔴 4. Most of the alerting is silent — seven of the eleven rules can never fire.**
+This is newly measured (08 Dec 2026) and it is the reason condition 6 stays 🟡 rather
+than moving up. Four of the seven are the worker's missing exports; **the API's
+p95-latency alert is dead because the API publishes no histogram buckets** (F-7), and
+the API's error-rate alert is dead until there is a 5xx to measure. **The three that do
+fire are the Postgres pool pair and the JVM heap** — which means **nothing on this
+platform can alert on a customer-visible failure.**
 
 ### 2.2 — What was fixed in this task
 
@@ -438,14 +464,23 @@ In order, because each one unblocks the next.
 | 4 | **Fix the DLT serializer.** One line. | Yamin | — |
 | 5 | **Schedule the audit chain verification and fix the gauge's initial value.** | Yamin | — |
 | 6 | **Add `micrometer-registry-jmx` and set Kafka's `metrics.reporters`.** Without these the worker exports nothing. | Yamin | — |
-| 7 | **Parameterise the scenario ITs to point at a deployed database.** | Jahid + Yamin | 2 |
-| 8 | **Write the on-call rota and the Alertmanager routing.** | platform + product | — |
-| 9 | **Native-speaker Bangla review.** | product | — |
-| 10 | **Write and rehearse the rollback plan.** | platform | 2 |
+| 7 | **Turn the API's HTTP request timer into a histogram** so `http_server_requests_seconds_bucket` exists. Without it the p95-latency alert can never fire (F-7). | Jahid | — |
+| 8 | **Parameterise the scenario ITs to point at a deployed database.** | Jahid + Yamin | 2 |
+| 9 | **Write the on-call rota and the Alertmanager routing.** | platform + product | — |
+| 10 | **Native-speaker Bangla review.** | product | — |
+| 11 | **Write and rehearse the rollback plan.** | platform | 2 |
 
 Items 3, 4, 5 and 6 are all in `ekyc-worker` (item 3 also needs `ekyc-api` and the infra
 owner). They are **handed off in full, with the proofs**, in `WORKER-HANDOFF.md` — this
-task cannot push to that repo.
+task cannot push to that repo. **Item 7 is in `ekyc-api`**, which this task also may not
+push to; the fix is **one configuration block** and is written out in `FINDINGS.md` F-7.
+
+**An item that is on no list because it is not code:** 🔴 **eight of the eleven alert
+rules are silent** — seven can never fire, and the eighth (`ApiErrorRateHigh`) has
+nothing to measure until the API produces a 5xx. **Nothing on this platform can alert on
+a customer-visible failure.** Merging items 3–7 restores the worker's four alerts and
+the API's latency one; **the error-rate alert additionally needs a fault to occur, and
+that is a deliberate test, not a wait** — see `FINDINGS.md` F-7.
 
 ---
 
@@ -454,7 +489,7 @@ task cannot push to that repo.
 | File | What it is |
 |---|---|
 | `PILOT-CHECKLIST.md` | **This document.** The ten conditions, measured. |
-| `FINDINGS.md` | The six findings this task surfaced, each with its evidence and its fix. |
+| `FINDINGS.md` | The seven findings this task surfaced, each with its evidence and its fix. |
 | `POST-PILOT-LIST.md` | What is legitimately not a pilot blocker, each with a reason. |
 | `STAFF-OPERATIONS.md` | The operating procedure: daily checks, escalation, dashboards, the DLT, re-running the suite. |
 | `PILOT-COMMUNICATION.md` | What the bank is told about the limitations. |

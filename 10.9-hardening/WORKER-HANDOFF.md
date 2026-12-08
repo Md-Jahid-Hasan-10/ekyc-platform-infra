@@ -18,10 +18,15 @@
 **Task 10.9 lives in `ekyc-platform-infra`.** It may read the worker and it may **not**
 push to it.
 
-**Four of the six findings this task surfaced are in `ekyc-worker`.** This document hands
+**Four of the seven findings this task surfaced are in `ekyc-worker`.** This document hands
 them over: each one with its **evidence**, its **fix**, and — where the fix was a code
 change — the **proof that the fix works**, obtained by breaking the code and watching a
 test go red (**D110**).
+
+**The fifth finding, F-7, is in `ekyc-api` and is not in this document** — it is written
+up in `FINDINGS.md` §1, with its own D110 proof against the running stack. It is
+mentioned here because it changes what this handoff accomplishes: **merging these four
+fixes alone does not make the alerting whole.**
 
 **The fix for F-6 is one line. It is proven. It is not applied, and applying it is a
 one-line change to `DltValueSerializer`.**
@@ -332,6 +337,11 @@ props.put("metric.reporters", "org.apache.kafka.common.metrics.jmx.JmxReporter")
 directly**: an **unfiltered** exporter config was run against the same worker, and it still
 returned **44 families** with `cached_beans = 0`. **The filter is not the blocker.**
 
+> **Correction, re-measured 08 Dec 2026.** That "44" is the **total** the exporter serves
+> — 36 JVM/process plus 8 exporter-own families — not 44 JVM families. The control still
+> holds: the unfiltered config produced no additional families, and `cached_beans` stayed
+> at 0.
+
 **Four separate attempts** to set `metric.reporters` (flat YAML key, YAML bracket
 notation, and a direct `props.put` in **both** the consumer and the producer factories)
 all failed to produce Kafka MBeans. Combined with the unfiltered-exporter control, that
@@ -386,6 +396,56 @@ new JmxMeterRegistry(JmxConfig.DEFAULT, io.micrometer.core.instrument.Clock.SYST
   matter most for the pilot.
 - 🔴 **The `ekyc-the-worker` and `ekyc-the-audit-chain` Grafana dashboards show "no
   data".**
+
+> **Correction, re-measured 08 Dec 2026 — the real number is SEVEN, not four.**
+> Every one of the eleven alert rules and all nineteen recording rules were checked
+> against **live Prometheus** (`/api/v1/query` on each rule's output, and
+> `/api/v1/rules` for each rule's health). **Seven of the eleven alerts can never fire.**
+> The three the worker's missing metrics kill are the four named above, and there are
+> **three more that have nothing to do with the worker**:
+>
+> | Alert | Watches | Live? |
+> |---|---|---|
+> | `KafkaConsumerLagHigh` | `kafka_consumer_topic_records_lag` | 🔴 **0 series** |
+> | `KafkaConsumerLagGrowing` | same | 🔴 **0 series** |
+> | `OutboxBacklogGrowing` | `ekyc_outbox_unpublished_rows` | 🔴 **0 series** |
+> | `OutboxOldestEventStuck` | `ekyc_outbox_oldest_unpublished_age_seconds` | 🔴 **0 series** |
+> | `DeadLetterMessagePresent` | `ekyc_dlt_messages_total` | 🔴 **0 series** |
+> | `AuditChainVerificationFailed` | `ekyc_audit_chain_verified` | 🔴 **0 series** |
+> | `ApiLatencyHigh` | `ekyc:http_latency_p95:rate5m` | 🔴 **0 series** |
+> | `ApiErrorRateHigh` | `ekyc:http_error_ratio:rate5m` | 🔴 **0 series** |
+> | `PostgresConnectionPoolExhausted` | `hikaricp_connections_pending` | ✅ live |
+> | `PostgresConnectionsNearLimit` | `hikaricp_connections_*` | ✅ live |
+> | `JvmHeapPressure` | `ekyc:jvm_heap_used_ratio` | ✅ live |
+>
+> **The seventh is a defect in the API's own metrics, not the worker's.**
+> `ekyc:http_latency_p95:rate5m` is
+> `histogram_quantile(0.95, sum by (uri, le) (rate(http_server_requests_seconds_bucket{job="ekyc-api"}[5m])))`
+> — and **`http_server_requests_seconds_bucket` does not exist**. The API exports
+> `http_server_requests_seconds_count`, `_sum`, `_max` and `_active_seconds_*`, but
+> **no `_bucket`**. **A histogram quantile needs buckets, and there are none.**
+>
+> **Two traps worth naming, because they both make a broken rule look healthy:**
+> 1. **Every rule reports `health: ok`.** Prometheus evaluates an empty result
+>    successfully — "the expression matched nothing" is not an error. **A rule's health
+>    says the rule was evaluated, not that it can fire.**
+> 2. **`ekyc:http_error_ratio:rate5m` returns 0 series for the same reason**
+>    (`http_server_requests_seconds_bucket`), and `ekyc:http_latency_p50/p99` with it.
+>    The **API error-rate alert is dead too**, and it is one of the two most valuable
+>    alerts on the platform.
+>
+> **So the honest count is 7 dead of 11.** The remaining **3 live** ones are the Postgres
+> pool pair and the JVM heap one. **Merging this handoff's fixes alone does not make the
+> alerting whole** — **the API's missing histogram buckets are a separate defect in
+> `ekyc-api`**, recorded in `FINDINGS.md` as **F-7**, and **its fix is proven with a
+> D110 break in both directions** (probe on → the p95 rule produced real values; probe
+> off → it went back to zero).
+>
+> **🔴 The consequence, stated plainly: nothing on this platform can currently alert on
+> a customer-visible failure.** The three live alerts are the database connection pool
+> and the JVM heap. A dead-lettered message, a stuck outbox, a broken audit chain, a
+> slow API and an erroring API are **all silent.** That is the strongest argument for
+> doing F-2, F-3 and F-7 before the pilot rather than after it.
 
 ---
 
@@ -448,9 +508,10 @@ same rule the worker's own Dockerfile follows.
 | `postgres` | UP | **UP** |
 | `worker` | **DOWN** | **UP** |
 
-**But "UP" is not "has data."** With the agent attached the exporter serves **44
-JVM-only metric families** and `jmx_scrape_cached_beans = 0`. **The worker still exports
-no platform metrics** — because that is F-3, above.
+**But "UP" is not "has data."** With the agent attached the exporter serves **44 metric
+families in total** — **36 JVM/process** plus **8 of the exporter's own** — and
+`jmx_scrape_cached_beans = 0`. **The worker still exports no platform metrics** —
+because that is F-3, above.
 
 ### 4.4 — The other infra fix in this task, for completeness
 
@@ -588,7 +649,7 @@ here was quietly closed, and nothing here was pushed to a repo this task does no
 | File | What it is |
 |---|---|
 | `PILOT-CHECKLIST.md` | The ten conditions, each measured. |
-| `FINDINGS.md` | The six findings, each with evidence, status and fix. |
+| `FINDINGS.md` | The seven findings, each with evidence, status and fix. |
 | `POST-PILOT-LIST.md` | What is legitimately not a pilot blocker, each with a reason. |
 | `STAFF-OPERATIONS.md` | The operating procedure. |
 | `PILOT-COMMUNICATION.md` | What the bank is told. |
