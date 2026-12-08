@@ -30,7 +30,7 @@ nobody has to infer it from the absence of a row.
 | F-2 worker exports no metrics | ❌ | **Pilot blocker** — checklist condition 6 |
 | F-3 no Micrometer/Kafka MBeans | ❌ | The cause of F-2 — pilot blocker |
 | F-4 audit chain never verified | ❌ | **Pilot blocker** — checklist condition 8 |
-| F-5 no webhooks delivered | ❌ | **Pilot blocker** — checklist condition 4 |
+| F-5 no webhooks delivered | ❌ | **Pilot blocker** — checklist condition 4 — ✅ **CLOSED 09 Dec 2026** |
 | F-6 every DLT publication fails | ❌ | **Pilot blocker** — F-6 sits under the DLT condition |
 | F-7 API publishes no histogram buckets | ❌ | **Pilot blocker** — checklist condition 6; see §3 |
 | **10.6 F-02** `/internal/**` guard | ❌ | HIGH — **not** deferred; see §3 |
@@ -112,27 +112,37 @@ points — payload hash, row hash, link, gap, genesis. Adding **per-tenant** ver
 reports, so a breach can be attributed to one tenant rather than "the chain", is a
 refinement of the control rather than the control itself. That is post-pilot.
 
-### 2.3 — The webhook secret store — ✅ **post-pilot, with a reason**
+### 2.3 — The webhook secret store — ✅ **the pilot half is DONE; the hardening is post-pilot**
 
-**What was measured.** `client.webhook_endpoints` stores a **`secret_hash`**, and the
-migration's own header explains why the plaintext is not there: *"the hash here is NOT
+**What was measured.** `client.webhook_endpoints` stored only a **`secret_hash`**, and the
+migration's own header explained why the plaintext was not there: *"the hash here is NOT
 the security boundary. The boundary is the ENCRYPTED secret in the secret store, which is
 what the platform signs with."*
 
-**The pilot consequence.** The secret store the migration refers to must exist and hold
-the signing secrets. If it is not stood up before the pilot, the bank cannot register an
-endpoint with a usable secret. **That part is a pilot blocker** and is covered by
-checklist condition 4 — because the endpoint port must be wired (§F-5) and the secret
-must come from somewhere.
+**🟢 THE PILOT HALF IS DONE (09 Dec 2026).** **The secret store the migration referred to
+now exists**: migration **V11** adds `client.webhook_endpoints.secret_ciphertext`, the
+endpoint's secret encrypted at rest with AES-256-GCM under the platform master key. The
+API decrypts it on the worker's internal route, and the worker signs with it. **Measured
+live: the bank held the secret it was handed at endpoint creation, and accepted the
+delivery** (`accepted: true`, `signature_ok: true`) — and rejected the platform-wide
+signature when the fix was reverted. F-5 is closed; see `ekyc-worker` PR #36 and
+`ekyc-api` PR #6.
 
-**What is post-pilot** is the *hardening* of the secret store — rotation on a schedule,
-audit of who read which secret, and the separate keystore for the encrypted signing key
-(`EKYC_ENCRYPTION_MASTER_KEY`). The pilot has one tenant, a handful of endpoints, and
-keys that are rotated by hand.
+**What is STILL post-pilot** is the *hardening* of the secret store — rotation on a
+schedule, an audit of who read which secret, and moving the master key
+(`EKYC_ENCRYPTION_MASTER_KEY`) into a separate keystore. The pilot has one tenant, a
+handful of endpoints, and keys that are rotated by hand.
 
-### 2.4 — The `client.webhook_endpoints` table is owned by the API and read by nobody in the worker — ✅ **post-pilot? NO — see the note**
+**One consequence to state plainly, because it is new:** the platform can now **recover**
+an endpoint's signing secret, because it must be able to sign with it. **The bank still
+never sees its secret again** after creation — but "we store it encrypted and can
+decrypt it" is a different posture from "we store only a hash", and the guide and the
+security review should say so. **The encryption is what protects it, so the master key's
+custody is now a security property, not an operational detail.**
 
-Also **deliberately not on this list.** It is **F-5**, and a pilot blocker. It appears
+### 2.4 — The `client.webhook_endpoints` table is owned by the API and read by nobody in the worker — ✅ **RESOLVED — it was F-5, and it is closed**
+
+Also **deliberately not on this list.** It was **F-5**, and a pilot blocker. It appears
 here only so the reader sees it was considered.
 
 **Why it was rejected.** The bank's system is a webhook receiver. If the platform
@@ -141,6 +151,12 @@ verdicts. The integration guide's §10 — a worked receiver in Node.js, with th
 verification explained — describes a capability the platform does not yet have. A guide
 that is more capable than the product is worse than no guide, because the bank will build
 against it.
+
+**🟢 AND NOW IT IS BUILT (09 Dec 2026).** The worker reads the tenant's endpoints through
+the API's `/internal/v1/webhook-endpoints/**` route — **a route, not a grant.** The
+worker still holds **no grant on the API's `client` schema**, and the route sits under
+`/internal/**`, which the API already restricts by socket address. **The schema boundary
+the architecture draws was preserved; only the code on both sides of it was missing.**
 
 ### 2.5 — The worker has no `micrometer-registry-jmx` and Kafka's `metrics.reporters` is empty — ✅ **post-pilot? NO — see the note**
 

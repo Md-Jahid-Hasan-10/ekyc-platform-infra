@@ -82,10 +82,16 @@ The one line that bridges the two is in the bank's checklist:
 > rejections near zero)."*
 
 **When the bank reports that the webhook receiver is unhealthy, the first question is
-whether anything was ever delivered** — because 🔴 today, **nothing is** (F-5). The
-platform's `webhook_deliveries` table is the record of what the platform believes it
-sent. **If that table is empty, the platform never sent anything** — which is a different
-incident from "the delivery failed", and it is fixed differently.
+whether anything was ever delivered.** The platform's `webhook_deliveries` table is the
+record of what the platform believes it sent. **If that table is empty, the platform
+never sent anything** — which is a different incident from "the delivery failed", and it
+is fixed differently.
+
+**🟢 F-5 IS CLOSED** (09 Dec 2026). The platform now delivers, and a bank holding the
+tenant's own secret accepts the delivery — measured live, in both directions. **So an
+empty `webhook_deliveries` table now means something has changed since the last
+delivery** — the consumer is not running, or no event has been published — rather than
+"the platform has never delivered anything".
 
 ---
 
@@ -143,18 +149,28 @@ one round trip; a request without it usually costs a round trip on its own.
 | **Expectation vs. outcome** | Tells you whether it is a data problem or a logic problem. |
 | **Whether it reproduces** | Decides whether you are looking at a data issue or a code path. |
 
-### 2.4 — 🔴 Two escalation classes you cannot currently answer
+### 2.4 — 🔴 One escalation class you cannot currently answer
 
 **These are the escalations the pilot will generate, and today you cannot close them.**
 
 | The bank will say | The honest answer today |
 |---|---|
-| *"We never received your webhook."* | 🔴 **Correct — the platform delivers none.** F-5. The endpoint port was never wired. Do not investigate the bank's receiver; it is not the receiver. |
+| *"We never received your webhook."* | 🟢 **Now answerable.** The platform delivers — F-5 is closed, measured live in both directions. **Go to `webhook.webhook_deliveries` first** (§1.3). An empty table means nothing was ever sent; a `PENDING` row means it is in flight; a `FAILED` row carries the reason in `error`. **Then** check the bank's receiver. |
 | *"Your audit trail shows a broken link."* | 🔴 **Nothing verifies the chain** — F-4 — so nothing would have reported a break. If the bank is reading the chain itself, the chain may be fine; the *platform* is not checking. Use §4.2. |
 
 **Say this plainly.** A pilot bank that is told "we are looking into it" for an incident
-whose cause is already known will escalate again tomorrow. The two causes above are
+whose cause is already known will escalate again tomorrow. The cause above is
 **known, named, and on the pilot checklist.**
+
+**🟢 THE WEBHOOK ESCALATION HAS A NEW FIRST STEP, AND IT IS NOT "ASK THE BANK".** The
+platform's delivery table is authoritative for what the platform believes it sent. **Read
+it before the bank does.** The three states are different incidents:
+
+| What the table shows | What it means | What to do |
+|---|---|---|
+| **No row for the event** | The platform never attempted a delivery | Check the consumer is running, then check the endpoint exists and is `ACTIVE` |
+| **`PENDING`** | The delivery is in flight, or awaiting its next retry | Check `next_attempt_at`; the retry schedule owns it |
+| **`FAILED`** | Every attempt failed | The `error` column says why — a transport failure, a non-2xx, or an exhausted schedule |
 
 ---
 
@@ -704,7 +720,7 @@ with an unknown number of bugs in it.**
 | **The worker's own metrics** | It exports none | §3.2, F-3 |
 | **Automatic audit-chain verification** | Nothing calls it | §4.3, F-4 |
 | **A working DLT** | Every write to it fails | §4.2, F-6 |
-| **Webhook delivery** | Nothing is delivered | §2.4, F-5 |
+| **Webhook delivery** | 🟢 **Now delivered** — F-5 closed; §2.4 covers the remaining question of *why a particular delivery failed* | §2.4, F-5 |
 | **A rehearsed rollback** | Never rehearsed | §6 |
 | **Availability targets, DR, RTO/RPO** | Production hosting is undecided | `POST-PILOT-LIST.md` |
 

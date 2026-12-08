@@ -31,7 +31,21 @@ description, and a merge to `main`:
 | F-4 | `ekyc-worker` PR #35 | `5afd4ea` |
 | F-7 | `ekyc-api` | `59bcde4` |
 
-**F-5 remains open**, because it is a cross-repo architecture decision and not a patch.
+**And then F-5 closed too — but not in the shape the finding predicted.** It had been
+written as *"a cross-repo architecture decision, not a patch"*, with three candidate
+wirings and three questions for three people. **Running the stack settled it without a
+decision being made**: the port the architecture had already drawn — *the worker reaches
+the API's data through the API* — turned out to be the answer, and what was missing was
+**code on both sides of it**. **Four defects were behind it**, and the fourth was found
+only by sending a real request to the running API.
+
+| Finding | Repo | PR |
+|---|---|---|
+| F-5 | `ekyc-worker` + `ekyc-api` | PR #36 + PR #6, on `fix/10.9-webhook-per-endpoint-signing` |
+
+**🟢 ALL SEVEN HIGH FINDINGS ARE NOW CLOSED.** F-1 (no production deployment path) and
+10.6's F-02 (the `/internal/**` guard) remain open, and both are decisions that belong to
+the product and the infra owners.
 
 **And a seventh finding was added after the first draft of this folder was written.**
 Re-measuring the alert count — rather than carrying the earlier draft's "four alerts
@@ -84,7 +98,7 @@ pilot checklist (a blocker) or the post-pilot list (not a blocker, with a reason
 | **`POST-PILOT-LIST.md`** | What is legitimately not a pilot blocker, each with a reason — Stage 11's items plus what this stage added. |
 | **`STAFF-OPERATIONS.md`** | The operating procedure: the daily checks, the escalation path, reading the dashboards, the DLT, re-running the scenario suite, and the rollback plan. |
 | **`PILOT-COMMUNICATION.md`** | What the pilot bank is told about the limitations — the letter, plus what must be re-measured before it is sent. |
-| **`WORKER-HANDOFF.md`** | The `ekyc-worker` fixes, with the proofs. **Four of the five are now merged** (PR #34 and PR #35); **F-5 remains open** — that repo is read-only to this task, and F-5 is an architecture decision rather than a patch. |
+| **`WORKER-HANDOFF.md`** | The `ekyc-worker` fixes, with the proofs. **All five are now merged** — PR #34, PR #35, and PR #36 (F-5, with `ekyc-api` PR #6). |
 
 ---
 
@@ -95,15 +109,15 @@ pilot checklist (a blocker) or the post-pilot list (not a blocker, with a reason
 | 1 | All 22 scenarios green in the deployed environment | 🟡 Partly — green against fixtures, not the deployed database |
 | 2 | Prod profile refuses mock/OSS providers, verified in the deployed environment | ⛔ Cannot be measured — no deployed environment |
 | 3 | The pilot bank's users provisioned, roles correct | ⛔ Cannot be measured — no pilot bank confirmed |
-| 4 | The pilot bank's webhook endpoint receives and verifies deliveries | ❌ Not met — the endpoint port was never wired |
-| 5 | The pilot bank's integration guide is current | ❌ Not met — §10 describes a capability the platform lacks |
+| 4 | The pilot bank's webhook endpoint receives and verifies deliveries | ✅ **Met** — measured live, in both directions: the bank accepted the delivery signed with its own secret, and rejected the platform-wide signature |
+| 5 | The pilot bank's integration guide is current | 🟡 Partly — §10 now describes a capability that exists, but it has no pilot bank to be exercised against |
 | 6 | The dashboards and alerts live and someone is watching them | 🟡 Partly — targets up, **every alert can now fire** (10 of 11 have their metric, 1 is dormant), **but nobody is watching** |
 | 7 | The on-call contact and the escalation path documented | 🟡 Partly — the path exists, the contact does not |
 | 8 | The audit chain verification runs on a schedule, result visible | ✅ **Met** — runs every 5 min; the alert was observed **firing** against a tampered row and observed clearing |
 | 9 | A rollback plan exists | ❌ Not met — none existed; written by this task, unvalidated |
 | 10 | The customer-facing copy reviewed by a native Bangla speaker | ❌ Not met — the review has not happened |
 
-**1 met · 3 partly met · 6 not met or unmeasurable.**
+**2 met · 4 partly met · 5 not met or unmeasurable.**
 
 > 🔴 **Corrected 08 Dec 2026 by counting the checklist's own table.** The earlier
 > "3 met · 1 partly met · 6 not met" was wrong: **no condition was met.** The two
@@ -116,6 +130,15 @@ pilot checklist (a blocker) or the post-pilot list (not a blocker, with a reason
 > `5afd4ea`) and observed running on a schedule against a live tampered row. The
 > count moved from *0 met · 3 partly · 7 not met* to **1 met · 3 partly · 6 not met
 > or unmeasurable**. The recount came from the table, not from the narrative.
+>
+> 🟢 **Updated again on 09 Dec 2026, after F-5 closed.** Condition 4 became **met** —
+> the delivery was measured live in both directions against a bank receiver holding the
+> tenant's own secret. Condition 5 moved from **not met** to **partly met**: §10 now
+> describes a capability the platform actually has, but it still has **no pilot bank**
+> to be exercised against, so it cannot be *current* in the only sense that matters.
+> The count moved from *1 met · 3 partly · 6 not met* to **2 met · 4 partly · 5 not met
+> or unmeasurable**. **Recounted from the table again — the count is a measurement, not
+> a narrative (D157).**
 
 ---
 
@@ -127,7 +150,7 @@ pilot checklist (a blocker) or the post-pilot list (not a blocker, with a reason
 | **F-2** worker exports no metrics | HIGH | ✅ **CLOSED** — `ekyc-worker` PR #34, `48ef401` |
 | **F-3** no Micrometer or Kafka MBeans | HIGH | ✅ **CLOSED** — `ekyc-worker` PR #34, `48ef401` |
 | **F-4** audit chain never verified; gauge starts healthy | HIGH | ✅ **CLOSED** — `ekyc-worker` PR #35, `5afd4ea` |
-| **F-5** no webhooks delivered | HIGH | **OPEN** — an architecture decision |
+| **F-5** no webhooks delivered | HIGH | ✅ **CLOSED** — `ekyc-worker` PR #36 + `ekyc-api` PR #6 — **measured live, both directions** |
 | **F-6** every DLT publication fails | HIGH | ✅ **CLOSED** — `ekyc-worker` PR #34, `48ef401` |
 | **F-7** API publishes no histogram buckets | HIGH | ✅ **CLOSED** — `ekyc-api` @ `59bcde4` |
 | 10.6's F-02, the `/internal/**` guard | HIGH | **OPEN** — decision request written, pinning test exists |

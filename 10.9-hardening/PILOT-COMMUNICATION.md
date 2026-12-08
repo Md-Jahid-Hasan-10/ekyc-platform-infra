@@ -306,19 +306,31 @@ on the morning a provider has a bad day.
 
 ---
 
-### 1.6 — Two things we must tell you are not ready
+### 1.6 — One thing we must tell you is not ready
 
 **We would rather tell you now than have you find out.**
 
-**1. The platform's webhook delivery is not switched on.**
-Your integration guide (§10) describes how to receive and verify a webhook, and there is
-a worked receiver you can copy. **The delivery side is not yet connected**, so during the
-pilot **your system must poll the records API** (§5 of the integration guide) rather than
-wait for a webhook. **Everything else in the guide is accurate.** We will tell you the
-moment webhook delivery is live, and we will re-time your integration then.
-
-**2. Email and SMS are not live.** See §1.4. **This is the most likely thing to delay the
+**1. Email and SMS are not live.** See §1.4. **This is the most likely thing to delay the
 pilot**, and it is the thing we are actively working on.
+
+**🟢 WEBHOOK DELIVERY — REMOVED FROM THIS LETTER (09 Dec 2026).** This letter used to say
+*"the platform's webhook delivery is not switched on — poll the records API during the
+pilot."* **That is no longer true and it would mislead you.** F-5 is closed: the platform
+delivers, each delivery is signed with **your endpoint's own secret**, and a receiver
+holding that secret accepts it — measured live, in both directions, with the fix reverted
+and restored.
+
+**What replaces it, and it is a smaller commitment.** Webhooks are live, so **you may use
+them — and you may keep polling.** Two things to know before you rely on them:
+
+- **The first attempt is scheduled, not immediate.** A delivery is created on the event
+  and attempted on the retry schedule, which starts about a minute later. **A webhook that
+  has not arrived within a minute or two is not lost** — it is in flight, and it will be
+  retried. The records API is the immediate view; the webhook is the durable one.
+- **If you subscribe to a webhook, still poll.** Not because the webhook is unreliable,
+  but because **a webhook you did not receive and a verdict you did not act on are the
+  same incident to a customer**, and only polling closes that gap. **We would rather you
+  had both.**
 
 **We would also like to tell you about the platform's audit trail**, because it is one of
 the things we think is genuinely good. Every action the platform takes is recorded in an
@@ -381,7 +393,7 @@ you this now than have you discover it at 2am in the first week.**
 | **A named operations lead** | before the pilot | They own the case-ageing watch and the L2 escalations. |
 | **Your reviewer roster** — names, roles, branch | before the pilot | Staff are provisioned with correct roles. **The four-eyes rule needs at least two distinct reviewers per case**, and reviewers must be in **different branches** for the separation rule. |
 | **Your business-day calendar and timezone** | before the pilot | Case-ageing thresholds are measured in your business days. |
-| **A webhook receiver** (if you want webhooks) | after webhook delivery goes live | The guide has a worked receiver. |
+| **A webhook receiver** (if you want webhooks) | before the pilot | **Webhook delivery is live** (F-5 closed, 09 Dec 2026). The guide has a worked receiver — §10. |
 | **Your acceptance criteria**, in writing | before the pilot | So we can be honest about whether we meet them — §1.2 is the section most likely to need a conversation. |
 | **Test customers** | the pilot's first week | Not real customers. |
 | **Your compliance sign-off on the OTP channel** | before the pilot | §1.4 — SMS versus email. |
@@ -447,8 +459,13 @@ and we are working on it, we will tell you it is broken and what the workaround 
 2. The audit-chain verification running on a schedule, with an alarm on failure.
 3. The worker's own metrics exported, so the DLT and the outbox are visible.
 4. A **named** person that an alert reaches.
-5. The webhook delivery path connected — or a written confirmation that polling is
-   acceptable to you for the pilot's duration.
+5. ~~The webhook delivery path connected — or a written confirmation that polling is
+   acceptable to you for the pilot's duration.~~ ✅ **DONE — F-5 is closed** (09 Dec 2026).
+   The delivery path is connected, each delivery is signed with **your endpoint's own
+   secret**, and a receiver holding that secret accepts it (measured live, in both
+   directions). **The commitment this item carried is made good**, and §1.6 now tells you
+   to use webhooks **and keep polling** — because a webhook you did not receive and a
+   verdict you did not act on are the same incident to a customer.
 6. A rollback plan, **rehearsed once**, so that if we must disable the platform
    mid-pilot, we know exactly what happens to the cases in flight and to the audit trail.
 7. **The alerts that watch customer-visible failures actually able to fire** — the
@@ -476,7 +493,7 @@ re-checked before it goes out.
 | Item | Why | When |
 |---|---|---|
 | 🔴 **The SMS status** | §1.4 describes SMS as not live. If it has gone live, §1.4 changes substantially. | Before sending |
-| 🔴 **The webhook delivery status** | §1.6 says delivery is not connected. If F-5 has been fixed, remove it. | Before sending |
+| ✅ **The webhook delivery status** | §1.6 no longer says delivery is not connected — **F-5 is closed** (09 Dec 2026), and the item was rewritten rather than merely removed. **Re-read §1.6 as it now stands**; it makes a smaller commitment (use webhooks *and* keep polling) and it is the right one. | Before sending |
 | ✅ **The audit-chain schedule** | §1.6 promises a scheduled verification. **F-4 is closed** — `ekyc-worker` PR #35, merged as `5afd4ea`; the alert was observed firing against a tampered row and observed clearing. **This promise has been made good on.** | Before sending |
 | ✅ **The worker's metrics** | §1.10 promises the DLT and outbox are visible. **F-3 is closed** — `ekyc-worker` PR #34, merged as `48ef401`; measured live, `ekyc_dlt_depth` has **17 series**. | Before sending |
 | 🔴 **The alert count** | §1.7 says **all eleven rules can now fire**, and commits to naming a person who watches them. **Re-run the query; the number is a measurement, not a promise.** | Before sending |

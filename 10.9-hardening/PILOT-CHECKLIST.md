@@ -127,39 +127,49 @@ engineering one, and it gates conditions 1.3, 1.4 and 1.5 together.
 
 ### 1.4 — The pilot bank's webhook endpoint receives and verifies deliveries
 
-❌ **NOT MET.** The worker **delivers no webhooks at all** — and the reason is an
-**unwired port**, not a forgotten stub.
+✅ **MET — measured live in the running stack, in both directions (09 Dec 2026).**
 
-**Measured, 08 Dec 2026:**
+**What was wrong, measured rather than inferred.** This condition was previously marked
+**NOT MET** with the reason *"the wiring is a cross-repo architecture decision, not a
+one-line worker fix."* **That reason was wrong.** Running the whole path found **FOUR**
+defects, and the fourth was invisible until a real request was sent to the running API:
 
-- `ekyc-worker/src/main/java/com/ekyc/worker/webhook/DefaultWebhookEndpointSource.java` is
-  **31 lines** and returns `List.of()` / `Optional.empty()` for every call.
-- The endpoint **table exists**: `client.webhook_endpoints`, created by `ekyc-api`'s
-  `V8__create_webhook_endpoints.sql`, with RLS enabled and forced. The deployed database
-  confirms it is present.
-- The worker's own javadoc says why the source is empty, and **the reasoning is sound**:
+| # | Defect | Fix |
+|---|---|---|
+| 1 | The port was never wired — `DefaultWebhookEndpointSource` returned `List.of()` for every call | `ApiWebhookEndpointSource` reads the tenant's endpoints from the API's `/internal/v1/webhook-endpoints/{clientId}` route |
+| 2 | The platform signed every delivery with **one platform-wide secret**; the API stored only a `secret_hash`, so the plaintext was unrecoverable | Migration **V11** adds `secret_ciphertext` (AES-256-GCM); `WebhookSigner.signWith(body, secret, now)` takes the secret as a **parameter** |
+| 3 | **Nothing called the webhook module at all** — there was no producer | `WebhookEventListener` + its own Kafka consumer, mapping the platform's event names onto the module's vocabulary |
+| 4 | The API **refused to create the endpoint** — `422 UNKNOWN_WEBHOOK_EVENT`, naming the webhook module's own three events | `KNOWN_EVENTS` 18 → 21 |
 
-> *"**WHY THIS IS A PORT AND NOT A TABLE READ.** … **The worker has no grant on `client`**
-> — that is the boundary the platform's architecture draws, and it is deliberate … its
-> default answers in the SAFE direction: `DefaultWebhookEndpointSource` reports NO
-> endpoints. A worker with no endpoint configuration wired in delivers nothing — and
-> 'delivered nothing' is a recoverable, visible fact, whereas delivering a verdict to the
-> wrong URL is not."*
+**The architecture boundary was preserved.** The worker holds **no grant** on the API's
+`client` schema and still holds none. The lookup goes through a **route** the API already
+restricts to the platform's own network by the socket's remote address — a signal the
+caller cannot forge. The secret travels in the clear only between these two platform
+services; it is encrypted at rest and is **never** served on a bank-facing route.
 
-**So the default is a deliberate fail-closed choice, and the architecture is right. What
-is missing is that the port was never wired to anything** — and the wiring is a
-**cross-repo architecture decision**, not a one-line worker fix. The worker needs either a
-grant on `client.webhook_endpoints` (which crosses the schema boundary), or an API route
-that serves the tenant's endpoints to it.
+**Measured live, both directions.** A bank receiver holding the tenant's own secret:
 
-The integration guide's §10 (webhooks) and its worked receiver are written and correct,
-and scenario #13 (bad signature refused) passes in the IT suite — but that test drives the
-*delivery* code with a *supplied* endpoint, so it cannot catch a source that supplies
-none.
+| Delivery | Signed with | The bank's verdict |
+|---|---|---|
+| `f5-proof-correlation-0001` | the endpoint's secret | **`accepted: true`**, `signature_ok: true`, `timestamp_ok: true` |
+| `f5-D110-REVERT-0002` | the platform-wide secret (fix reverted) | **`accepted: false`**, `signature_ok: false` |
+| `f5-postrestore-0003` | the endpoint's secret (fix restored) | **`accepted: true`**, `signature_ok: true` |
 
-**Blocker:** 🔴 **The worker cannot deliver webhooks.** The decision request — the three
-candidate wirings and the blast radius of each — is in `WORKER-HANDOFF.md` §F-5. It needs
-the api owner and the infra owner as well as the worker owner.
+The reverted delivery carried `526d11e3…` where the bank computed `d5f46cad…` — **the
+pre-fix defect, reproduced and then fixed.** The delivery row went `PENDING` →
+`DELIVERED`, `attempt_count = 1`, no error.
+
+**The control drives the DISPATCHER, not the signer.** A test that signs with the signer
+and verifies with the receiver passes in **both** worlds, because the per-endpoint method
+exists either way — that version was measured and stayed **GREEN with the fix reverted**,
+so it was thrown away and rewritten. **A test that cannot fail proves nothing.**
+
+**Suites, measured from a clean build:** `ekyc-worker` **548 tests, 0 failures, 0
+errors**, 10 skipped (the pre-existing native-OCR skips). `ekyc-api` **334 tests, 0
+failures, 0 errors, 0 skipped**.
+
+**Closed by:** `ekyc-worker` **PR #36**, `ekyc-api` **PR #6**, branch
+`fix/10.9-webhook-per-endpoint-signing` in both repos.
 
 ---
 
@@ -175,14 +185,24 @@ four-eyes rule, reason codes, three integration modes, the review UI, webhooks w
 worked receiver, and configuration management. **§13 discloses** the mock client and the
 email gap.
 
-**What is not current:** §10 tells the bank how to receive and verify webhooks. Per
-condition 1.4 the platform does not currently deliver webhooks, so §10 describes a
-capability the pilot would not have. **This is not a documentation defect — it is
-condition 1.4 surfacing through the documentation**, and fixing the guide alone would
-mislead the bank.
+**What is not current:** §10 tells the bank how to receive and verify webhooks.
+**Condition 1.4 is now met** — the platform delivers, and a bank holding the tenant's own
+secret accepts the delivery (`accepted: true`, `signature_ok: true`, measured live in
+both directions). **But §10 has one thing that is now WRONG rather than merely
+un-exercisable, and it must be corrected before the guide goes to the bank.** §10
+describes the receiver verifying with the secret the bank was handed — and that is now
+exactly right. What §10 **cannot** describe is a delivery signed with anything else,
+because there is no longer any other signature.
 
-**Blocker:** 🔴 The guide cannot be finalised before condition 1.4 is fixed, and 1.4
-cannot be exercised before condition 1.3 has a bank.
+**The one thing §10 must be checked against:** the endpoint's secret is now **decryptable
+by the platform** (it was a hash only before). The guide must not suggest that the
+platform stores only a hash — it does not — and it must not tell the bank that its
+secret is one-way, because the platform can recover it. **The bank still never sees the
+secret again after creation**, and that is what the guide should say.
+
+**Blocker:** 🟡 The guide's §10 now describes a capability that exists, so it can be
+finalised — **but it must be re-read against the delivered behaviour**, and it cannot be
+*exercised* until condition 1.3 has a real bank.
 
 ---
 
@@ -511,29 +531,38 @@ customers.
 | 1 | All 22 scenarios green in the deployed environment | 🟡 Partly — green against fixtures, not the deployed database |
 | 2 | Prod profile refuses mock/OSS providers, verified in the deployed environment | ⛔ Cannot be measured — no deployed environment |
 | 3 | The pilot bank's users are provisioned, roles correct | ⛔ Cannot be measured — no pilot bank confirmed |
-| 4 | The pilot bank's webhook endpoint receives and verifies deliveries | ❌ Not met — the endpoint port was never wired |
-| 5 | The pilot bank's integration guide is current | ❌ Not met — §10 describes a capability the platform lacks |
+| 4 | The pilot bank's webhook endpoint receives and verifies deliveries | ✅ **Met** — measured live, in both directions: the bank accepted the delivery signed with its own secret, and rejected the platform-wide signature |
+| 5 | The pilot bank's integration guide is current | 🟡 Partly — §10 now describes a capability that exists, but there is no pilot bank to exercise it against |
 | 6 | The dashboards and alerts are live and someone is watching them | 🟡 Partly — targets up, **every alert can now fire** (10 of 11 have their metric, 1 is dormant), **but nobody is watching** |
 | 7 | The on-call contact and the escalation path are documented | 🟡 Partly — the path exists, the contact does not |
 | 8 | The audit chain verification runs on a schedule and its result is visible | ✅ **Met** — runs every 5 min; the alert was observed **firing** against a tampered row and observed clearing |
 | 9 | A rollback plan exists | ❌ Not met — none exists |
 | 10 | The customer-facing copy reviewed by a native Bangla speaker | ❌ Not met — the review has not happened |
 
-**1 met. 3 partly met. 6 not met or unmeasurable.**
+**2 met. 4 partly met. 5 not met or unmeasurable.**
 > 🔴 **CORRECTION, re-measured 08 Dec 2026 by counting the table above (D157 — a count is
-> a measurement, not a narrative), then re-counted 09 Dec 2026 after F-4 closed.** This
+> a measurement, not a narrative), then re-counted 09 Dec 2026 after F-4 closed, and
+> AGAIN after F-5 closed.** This
 > line used to read **"3 of 10 met. 1 partly met. 6 not met or unmeasurable."** **That
 > was wrong, and the table it sits under is what proves it.** Counting the ten rows by
 > their status marker:
 >
 > | Status | Count | Conditions |
 > |---|---|---|
-> | ✅ **MET** | **1** | **8** — the audit chain verification now runs on a schedule, its result is in Prometheus, and the alert was observed firing against a tampered row |
-> | 🟡 **PARTLY MET** | **3** | 1, 6, 7 |
+> | ✅ **MET** | **2** | **4** — the webhook delivery was measured live in both directions against a bank receiver holding the tenant's own secret; **8** — the audit chain verification runs on a schedule, its result is in Prometheus, and the alert was observed firing against a tampered row |
+> | 🟡 **PARTLY MET** | **4** | 1, 5, 6, 7 |
 > | ⛔ **CANNOT BE MEASURED** | **2** | 2, 3 |
-> | ❌ **NOT MET** | **4** | 4, 5, 9, 10 |
+> | ❌ **NOT MET** | **2** | 9, 10 |
 >
-> **So the honest tally is: 1 MET, 3 PARTLY MET, 6 NOT MET OR UNMEASURABLE.**
+> **So the honest tally is: 2 MET, 4 PARTLY MET, 5 NOT MET OR UNMEASURABLE.**
+>
+> **🟢 AND THE COUNT MOVED A THIRD TIME, WHEN F-5 CLOSED (09 Dec 2026).** Condition 4
+> went ❌ → ✅ **MET** — the delivery was measured live against a bank receiver holding the
+> tenant's own secret, and the pre-fix behaviour was reproduced by reverting the fix and
+> watching the same receiver **reject** it. Condition 5 went ❌ → 🟡 **PARTLY MET**: §10
+> now describes a capability the platform actually has, but there is still **no pilot
+> bank** to exercise it against, so it cannot be *current* in the only sense that matters.
+> **The count was taken from the table again — a count is a measurement, not a narrative.**
 >
 > **Where the wrong tally came from.** It predates F-7. **Condition 6 — "the dashboards
 > and alerts are live and someone is watching them" — was ✅ MET before the alert count
@@ -580,15 +609,15 @@ deployed environment"* and there is none — the compose stack runs only the `sa
 profile. Everything downstream of "it works locally" is unverified, and the pilot bank
 would be the first thing to run against a real deployment.
 
-**🔴 2. The worker delivers no webhooks.** This is the feature the bank is *actually*
-buying at the pilot: the bank's system receiving a verdict. It is severed at an
-endpoint port that was never wired. **The other half of this item — the audit chain
-verification — is now FIXED and MERGED** (`ekyc-worker` PR #35, `5afd4ea`): it runs every
-five minutes, and the `AuditChainVerificationFailed` alert was observed firing against a
-tampered row and observed clearing when the row was restored. **One of the two features
-the bank is buying now works, and it is the compliance one.**
+**🟢 2. The worker delivers no webhooks — FIXED AND MERGED (09 Dec 2026).** This used to
+be the second-worst blocker, and it was the feature the bank is *actually* buying at the
+pilot: the bank's system receiving a verdict. It was severed at an endpoint port that was
+never wired, and behind it were **four** defects. It is now `ekyc-worker` PR #36 +
+`ekyc-api` PR #6, measured live in both directions — the bank accepted the delivery
+signed with its own secret, and rejected the platform-wide signature when the fix was
+reverted. **Both of the features the bank is buying now work.**
 
-**🔴 3. There is no pilot bank.** Conditions 3, 4 and 5 all name one, and the guide's
+**🔴 3. There is no pilot bank.** Conditions 3 and 5 name one, and the guide's
 own §13 says so. This is a business blocker; the engineering blockers above are the ones
 that would still be there when the bank arrives.
 
