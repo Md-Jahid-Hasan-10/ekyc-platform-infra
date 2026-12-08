@@ -235,18 +235,46 @@ services:
 
   web:
     profiles: ["dev"]
-    image: node:18-alpine
+    # Node 22, because the router pin is react-router-dom@7.18.7, which
+    # requires Node >= 20, and the Dockerfile uses node:22-alpine. This image
+    # was node:18-alpine, and the web container failed with "vite: not found"
+    # -- the wrong runtime for the lockfile.
+    #
+    # The three Node versions -- this image, the Dockerfile and package.json's
+    # "engines" -- must agree. If they drift apart the build passes locally and
+    # fails in production.
+    image: node:22-alpine
     working_dir: /app
     depends_on:
       - api
     volumes:
       - ../ekyc-web:/app
-      - /app/node_modules
+      # ---------------------------------------------------------------------------
+      # THE ANONYMOUS VOLUME AT /app/node_modules IS GONE, AND IT MUST NOT COME BACK.
+      #
+      # It was there to keep the host's node_modules out of the container. But an
+      # anonymous volume MOUNTED AT A PATH SHADOWS whatever is beneath it -- so
+      # it did not keep the host's modules out, it REPLACED them with an empty
+      # directory, and the container could not find `vite` at all:
+      #
+      #     sh: vite: not found
+      #
+      # The host's node_modules was there and correct the whole time. The
+      # container never saw it.
+      #
+      # The fix is to install the dependencies INSIDE the container, from the
+      # lockfile, so the container has its own and the host's are irrelevant:
+      # `npm ci`. That also means the lockfile and package.json are checked
+      # against each other, which is the check that stops a dependency from
+      # silently drifting from what was tested.
+      # ---------------------------------------------------------------------------
     environment:
       # The browser talks to the API through the host, not through the compose
       # network — the browser runs on the developer's machine.
       VITE_API_BASE_URL: http://localhost:${EKYC_API_PORT:-8080}
-    command: ["npm", "run", "dev", "--", "--host", "0.0.0.0"]
+    # `npm ci` first, then the dev server. The install must finish before
+    # vite starts, so the two are chained rather than run as two commands.
+    command: ["sh", "-c", "npm ci && npm run dev -- --host 0.0.0.0"]
     ports:
       - "${WEB_DEV_PORT:-5173}:5173"
     networks:
