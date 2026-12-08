@@ -28,9 +28,16 @@ owner per repo:
 
 **Four of the seven findings land in `ekyc-worker` and `ekyc-api`, which this task may
 read but never push to.** Their fixes are **proved and handed off** — in
-`WORKER-HANDOFF.md` for the worker, in §1's F-7 for the API — not applied. A fix that is
-written in a transcript and not merged is not a fix, so those findings are recorded as
-**OPEN, PROVEN, HANDED OFF**, and the pilot checklist carries them as blockers.
+`WORKER-HANDOFF.md` for the worker, in §1's F-7 for the API — not applied here. A fix
+that is written in a transcript and not merged is not a fix, so those findings are
+recorded as **OPEN, PROVEN, HANDED OFF**, and the pilot checklist carries them as
+blockers.
+
+**Since 08 Dec 2026 the worker half has moved from "handed off" to "on a PR".** The
+handover was accepted, and the worker's fixes — **F-2/F-3, F-6 and F-8** — are now
+**PR #34** on `ekyc-worker` (`fix/10.9-worker-metrics-endpoint`). They are **not merged**
+and therefore **not CLOSED**: a PR that nobody has reviewed and merged is still a fix in
+a transcript. F-7 remains **OPEN, PROVEN, HANDED OFF** against `ekyc-api`.
 
 **F-7 was found after this document was first written**, while re-measuring the alert
 count for F-2 instead of carrying the earlier draft's figure forward. **A count is a
@@ -39,7 +46,10 @@ severity.
 
 ---
 
-## 1. The seven findings 10.9 surfaced
+## 1. The findings 10.9 surfaced
+
+F-8 was found on 08 Dec 2026, while fixing F-2 — it is the same class of defect (a
+metric the rules read that nothing produced) on the Kafka side.
 
 ### F-1 — there is no production deployment path — 🔴 **OPEN — the largest gap**
 
@@ -70,30 +80,50 @@ cannot be both a blocker and a post-pilot item.
 
 ---
 
-### F-2 — the worker exports no metrics to Prometheus — 🔴 **OPEN — half fixed here**
+### F-2 — the worker exports no metrics to Prometheus — 🟠 **infra half CLOSED and merged; worker half ON A PR, not merged**
 
 **Severity:** HIGH · **Affects:** checklist condition 6, and the visibility of every
-worker-side alert · **Owner:** infra (**fixed**) + Yamin (**not fixable here**)
+worker-side alert · **Owner:** infra (**fixed and merged here**) + Yamin (**on PR #34**,
+not merged)
 
-**What was measured.** Prometheus's scrape target for the worker was **DOWN for the life
-of the stack**. `prometheus/prometheus.yml` even documents the condition: *"The exporter
-is OPTIONAL in the local stack: if the worker was started without -javaagent, this target
-is DOWN and the worker panels show 'no data'. That is honest — the metric genuinely is
-not there."*
+**What was measured, before the fix.** Prometheus's scrape target for the worker was
+**DOWN for the life of the stack**. `prometheus/prometheus.yml` even documents the
+condition: *"The exporter is OPTIONAL in the local stack: if the worker was started
+without -javaagent, this target is DOWN and the worker panels show 'no data'. That is
+honest — the metric genuinely is not there."*
 
 **The infra half — FIXED in this repo, and verified.** The dev compose override starts the
 worker with `exec ./mvnw spring-boot:run`, which **bypasses the worker's own
 `Dockerfile`**, and the Dockerfile is what attaches the
 `-javaagent:/opt/jmx-exporter/jmx_exporter.jar` flag. So the agent was never attached in
-the dev stack. This task attaches it in the override's `command:`, **conditionally**:
+the dev stack. This task attaches it in the override's `command:`, **conditionally** —
+and on the **forked application JVM**, not the Maven one:
 
 ```yaml
-if [ -f /opt/jmx-exporter/jmx_exporter.jar ]; then
-  export MAVEN_OPTS="-javaagent:/opt/jmx-exporter/jmx_exporter.jar=9404:/opt/jmx-exporter/jmx-exporter.yml $MAVEN_OPTS"
-  echo "The Prometheus JMX exporter is attached on port 9404."
+if [ ! -f /opt/jmx-exporter/jmx_exporter.jar ]; then
+  echo "The Prometheus JMX exporter jar is not present; this worker will export no metrics to Prometheus."
+  exec ./mvnw spring-boot:run
 fi
-exec ./mvnw spring-boot:run
+exec ./mvnw spring-boot:run \
+  -Dspring-boot.run.jvmArguments="-javaagent:/opt/jmx-exporter/jmx_exporter.jar=9404:/opt/jmx-exporter/jmx-exporter.yml"
 ```
+
+**Two measured defects were in this wiring, and both are now fixed.**
+
+1. **The agent was on the wrong JVM.** `spring-boot:run` **forks** a JVM to run the
+   application, so there are two JVMs in the container. `MAVEN_OPTS` attaches the agent
+   to the **Maven** JVM — the one that does not run the application. The exporter reads
+   *its own* JVM's MBean server, so it published the Maven JVM's MBeans and never the
+   worker's. `spring-boot.run.jvmArguments` is the lever that reaches the forked process
+   (the `run` goal has no `fork` parameter in Boot 3.5). `JAVA_TOOL_OPTIONS` was the
+   alternative, but it is inherited by **both** JVMs and the exporter would try to bind
+   9404 twice.
+2. **The property was nested one level too deep.** `management.jmx.metrics.export.enabled`
+   was written under `management.endpoints.jmx.…`. The `jmx` key there is a **sibling** of
+   `endpoints`, not a child: `endpoints.jmx.exposure` is a different setting. The block
+   sat at a path nothing reads, so it looked configured and did nothing. (With the JMX
+   registry dependency removed — see F-3 — the property now points at nothing at all and
+   has been removed.)
 
 **The conditional is not decoration.** A `-javaagent` flag pointing at a missing jar
 **prevents the JVM from starting at all** — measured: *"Error opening zip file or JAR
@@ -101,16 +131,13 @@ manifest missing : /opt/jmx-exporter/jmx_exporter.jar"*, and the worker died on 
 The agent is attached only when the jar is actually present, which is the same rule the
 worker's own Dockerfile follows.
 
-**Measured result: the worker target went DOWN → UP.** All three Prometheus targets now
-report UP.
-
-**The worker half — OPEN, and not fixable in this repo.** With the agent attached the
-exporter serves **44 metric families in total**: **36 JVM/process** (`jvm_memory_*`,
-`jvm_gc_*`, `jvm_threads_*`, `process_*`) and **8 belonging to the exporter itself**
+**The worker half — FIXED, and verified.** With the agent attached the exporter served
+**44 metric families in total**: **36 JVM/process** (`jvm_memory_*`, `jvm_gc_*`,
+`jvm_threads_*`, `process_*`) and **8 belonging to the exporter itself**
 (`jmx_scrape_cached_beans`, `jmx_scrape_error`, `jmx_scrape_duration_seconds`, and the
 four `jmx_config_reload_*` counters). `jmx_scrape_cached_beans = 0`. **The worker still
-exports no platform metrics.** `ekyc_audit_chain_verified`, `ekyc_dlt_messages_total` and
-`ekyc_dlt_depth` are all absent.
+exported no platform metrics.** `ekyc_audit_chain_verified`, `ekyc_dlt_messages_total` and
+`ekyc_dlt_depth` were all absent.
 
 > **Correction, re-measured 08 Dec 2026.** An earlier draft said "44 JVM-only metric
 > families". **44 is the total, not the JVM subset** — 36 are JVM/process and 8 are the
@@ -119,27 +146,87 @@ exports no platform metrics.** `ekyc_audit_chain_verified`, `ekyc_dlt_messages_t
 > `scrape_samples_post_metric_relabeling`, `scrape_series_added`) to the 44 the exporter
 > serves. The conclusion is unchanged; the number was wrong (D157).
 
-**Written reason it is not deferred:** the worker panels are **empty**, so the operator
-watching the dashboards cannot see the DLT depth, the audit-chain state, or the outbox
-backlog — which is three of the four things the staff documentation tells the pilot's
-operations lead to check daily. An operator procedure that points at panels with no data
-is a procedure that cannot be followed.
+**THE REAL CAUSE, measured: the JMX exporter CANNOT carry the platform's own meters.**
+This is not a configuration mistake that a better config would fix. It is structural:
 
-**The fix is in `ekyc-worker`** — two lines: add `micrometer-registry-jmx` to `pom.xml`,
-and set Kafka's `metrics.reporters` to include the JMX reporter. Handed off in
-`WORKER-HANDOFF.md`.
+- Micrometer's JMX registry flattens a tagged meter into **one MBean NAME**:
+  `ekyc.dlt.messages` tagged `domain=document` becomes
+  `metrics:name=ekycDltMessages.domain.document,type=meters`.
+- The exporter's match string is `domain<key-properties-in-ObjectName-order, attribute>`,
+  so a rule *can* rename that MBean — but the tag values are baked into the **name** as
+  text, and the exporter has **no way to turn `".domain.document"` back into a
+  `domain="document"` label**. It also cannot snake_case a captured group
+  (`attrNameSnakeCase` applies to the *attribute*, not to a captured meter name).
+- The best the JMX route can produce is therefore
+  `ekyc_ekycDltMessages_domain_document` — a high-cardinality metric **name** with no
+  labels at all — while the recording rule reads
+  `ekyc_dlt_messages_total{domain="document"}`. Those are not different spellings of one
+  metric; they are different metrics.
+
+**Measured on the running worker before the fix:** the 9404 scrape returned **49 metric
+families and ZERO `ekyc_*` series** — only `jvm_*`, `process_*` and `kafka_*`.
+
+**THE FIX — the worker serves its own Prometheus registry over HTTP.** The worker now has
+`PrometheusMetricsEndpoint` (`ekyc-worker/src/main/java/com/ekyc/worker/observability/
+PrometheusMetricsEndpoint.java`), which serves `PrometheusMeterRegistry.scrape()` over the
+JDK's own `com.sun.net.httpserver.HttpServer` on **port 9405**.
+
+**The worker's "not a web application" boundary holds.** `HttpServer` is a plain JDK
+socket listener. There is no servlet, no Spring MVC, no actuator web endpoint, no
+`server.port`, no `spring-boot-starter-web`, no security filter chain, no JSON API and no
+business logic reachable over HTTP — one read-only `GET /metrics` that returns the
+registry's own scrape text. It is a metrics exporter, not a second API server.
+
+**The Kafka path is deliberately untouched.** The JMX exporter keeps 9404, because it is
+the **only** route for the Kafka client's own MBeans — Micrometer does not re-export
+those, and they are working. The exporter's own binder was considered and rejected: it
+produces `kafka_consumer_fetch_manager_records_lag{client_id,partition,topic}`, a
+different name, which would have meant editing Yamin's recording rule and removing the
+java agent. Two ports, two scrape targets, one `job_name`; no recording rule or dashboard
+was changed, because the metric names they read are exactly what the new endpoint
+produces.
+
+**MEASURED RESULT — every rule is `ok`, and every worker dashboard expression has data.**
+
+| Check | Before | After |
+|---|---|---|
+| Prometheus target `worker:9404` | UP, 49 families, **0 `ekyc_*`** | UP — Kafka metrics, clean labels |
+| Prometheus target `worker:9405` | did not exist | **UP** — 78 families, all `ekyc_*` |
+| `ekyc_outbox_unpublished_rows` | 0 series | **1 series** |
+| `ekyc_dlt_depth` | 0 series | **17 series**, one per domain |
+| `ekyc_dlt_messages_total` | 0 series | **1 series**, `domain="audit.event"` |
+| `ekyc_audit_chain_verified` | 0 series | **1 series** |
+| `ekyc:kafka_consumer_lag:max` | 0 series | **1 series**, `topic="audit_event"` |
+| `ekyc:outbox_backlog:rows` | 0 series | **1 series** |
+| `ekyc:dlt_depth:sum` | 0 series | **17 series** |
+| All 20 `ekyc:` recording rules | — | **`health: "ok"`, none `err`** |
+| Grafana "THE WORKER" expressions | 0 series | non-empty for every expression |
+
+The counter was also watched **incrementing end to end**: publishing an event to
+`audit.event` moved `ekyc_dlt_messages_total{domain="audit.event"}` from 1.0 to 2.0, and
+Prometheus saw the new value — which proves the lazily-registered per-tag counters
+(the ones that only exist after first use) really do arrive, not just the up-front
+gauges.
+
+**Status: the infra half is CLOSED and merged here; the worker half is ON A PR, not
+merged.** The worker's `PrometheusMetricsEndpoint` and its `jmx-exporter.yml` fix are
+**PR #34** on `ekyc-worker` (`fix/10.9-worker-metrics-endpoint`). Until that PR is
+merged and deployed, the platform's own metrics still do not reach Prometheus in any
+environment — so this finding is **OPEN across the seam**, with both halves proven and
+one of them merged.
 
 ---
 
-### F-3 — the worker JVM registers no Micrometer or Kafka MBeans — 🔴 **OPEN**
+### F-3 — the worker JVM registers no Micrometer or Kafka MBeans — 🟠 **fix ON A PR, not merged**
 
-**Severity:** HIGH · **Owner:** Yamin · **Affects:** F-2's worker half
+**Severity:** HIGH · **Owner:** Yamin (**PR #34**, not merged) ·
+**Affects:** F-2's worker half
 
-**What was measured.** A `MBeanDump` program compiled and run **inside the live worker
-JVM** registered **27 MBeans, every one of them JDK-internal** — **no `micrometer.*`, no
-`kafka.*`**.
+**What was measured, before the fix.** A `MBeanDump` program compiled and run **inside the
+live worker JVM** registered **27 MBeans, every one of them JDK-internal** — **no
+`micrometer.*`, no `kafka.*`**.
 
-**Why.** Two independent causes, both in `ekyc-worker`:
+**Why, as first diagnosed.** Two independent causes, both in `ekyc-worker`:
 
 1. **`micrometer-registry-jmx` is not a dependency.** `ekyc-worker/pom.xml` has
    `micrometer-registry-prometheus` (line ~140) and `spring-boot-starter-actuator`
@@ -171,7 +258,110 @@ construction, had it been needed, is `new JmxMeterRegistry(JmxConfig.DEFAULT,
 io.micrometer.core.instrument.Clock.SYSTEM)` — the class is `io.micrometer.jmx.JmxMeterRegistry`
 and the clock is Micrometer's, not `java.time.Clock`.
 
-**Status: OPEN.** Fix is in `ekyc-worker`. Handed off.
+**HOW THE FIX CHANGED, once it was measured rather than reasoned about.** The original
+diagnosis — *"add `micrometer-registry-jmx`"* — was **the right diagnosis for the wrong
+reason**, and following it would have produced a half-fix. The JMX registry *does* make
+the MBeans exist, and the exporter *does* read them. But it **cannot label them**, for the
+structural reason set out in F-2. Adding the dependency would have made the scrape
+succeed with `ekyc_ekycDltMessages_domain_document` and **still** no
+`ekyc_dlt_messages_total{domain="document"}` — the dashboards would still be empty, and
+the change would have looked like it worked.
+
+**So the dependency is REMOVED again, and the platform's meters go out over HTTP instead.**
+With `micrometer-registry-jmx` gone, `PrometheusMeterRegistry` is the **only**
+`MeterRegistry` bean (measured with an `ApplicationContextRunner` probe: both `MeterRegistry`
+and `PrometheusMeterRegistry` resolve to it), so there is no composite registry and the
+endpoint scrapes a registry that holds exactly the platform's meters. The
+`management.jmx.metrics.export.enabled` property was removed with it — it pointed at a
+registry that no longer exists.
+
+**Measured result:** the endpoint serves the platform's own meters with their labels
+intact, and `PrometheusMetricsEndpointTest` proves it in both directions (D110) — with the
+JMX route's flattened form substituted in, the labelled-series assertion goes RED.
+
+#### A second defect found in the same area, on the KAFKA side: F-8
+
+**F-8 — the Kafka consumer's per-topic lag metric was never produced either.** 🔴 **OPEN —
+fixed on the same PR as F-2/F-3**
+
+The recording rule `ekyc:kafka_consumer_lag:max` reads
+`max by (topic) (kafka_consumer_topic_records_lag)`, and the rule comment says the JMX
+exporter *"publishes the Kafka client's own per-topic-partition MBeans under
+`kafka_consumer_topic_records_lag`"*. **It did not.** The metric was absent from the
+scrape, and the rule had no data — for the same reason every panel was empty and
+nothing reported it.
+
+Measured by listing the **live** MBean server of the running worker over JMX/RMI, the
+consumer's MBeans are:
+
+```
+kafka.consumer:type=app-info,client-id=…
+kafka.consumer:type=consumer-coordinator-metrics,client-id=…
+kafka.consumer:type=consumer-fetch-manager-metrics,client-id=…
+kafka.consumer:type=consumer-fetch-manager-metrics,client-id=…,topic=audit_event
+kafka.consumer:type=consumer-fetch-manager-metrics,client-id=…,topic=audit_event,partition=0
+kafka.consumer:type=consumer-fetch-manager-metrics,client-id=…,topic=audit_event,partition=1
+kafka.consumer:type=consumer-fetch-manager-metrics,client-id=…,topic=audit_event,partition=2
+kafka.consumer:type=consumer-metrics,client-id=…
+kafka.consumer:type=consumer-node-metrics,client-id=…,node-id=node-1
+kafka.consumer:type=kafka-metrics-count,client-id=…
+```
+
+**There is no `consumer-manager-metrics` MBean.** The exporter's rule pointed at
+`type=consumer-manager-metrics`, so it could never match. Two further facts, measured from
+the same live MBean server:
+
+- The **aggregate** fetch-manager MBean (the one with only `client-id`) has **no
+  `records-lag` attribute at all**. Its attributes are `bytes-consumed-rate`,
+  `bytes-consumed-total`, `fetch-latency-avg`, `fetch-latency-max`, `fetch-rate`,
+  `fetch-size-avg`, `fetch-size-max`, `fetch-throttle-time-avg`, `fetch-throttle-time-max`,
+  `fetch-total`, `records-consumed-rate`, `records-consumed-total`, `records-lag-max`,
+  `records-lead-min`, `records-per-request-avg`. So the rule that produced
+  `kafka_consumer_fetch_records_lag` was matching an attribute that does not exist.
+- The **per-partition** MBean is the one that carries `records-lag`:
+  `preferred-read-replica, records-lag, records-lag-avg, records-lag-max, records-lead,
+  records-lead-avg, records-lead-min`.
+
+**Two fixes in `observability/jmx-exporter.yml`:**
+
+1. The rule now targets the real MBean and matches its real key properties:
+   `kafka.consumer<type=consumer-fetch-manager-metrics, client-id=([^,]+), topic=([^,]+),
+   partition=([^,]+)><>records-lag`. The partition is matched but deliberately **not** a
+   label — the recording rule sums by `topic`.
+2. `includeObjectNames` needed a matching entry. An ObjectName pattern matches the
+   **whole** ObjectName, key by key, so
+   `kafka.consumer:type=consumer-fetch-manager-metrics,client-id=*` (two key properties) did
+   **not** match a four-key-property MBean. The entries now cover the per-topic and
+   per-partition forms explicitly.
+
+**A third defect, found by fixing the second.** With the corrected pattern, the exporter
+emitted **four** series for `kafka_consumer_fetch_records_lag_max`, three of them with a
+**corrupted** label:
+
+```
+kafka_consumer_fetch_records_lag_max{client_id="consumer-ekyc-audit-consumer-1"} 0.0
+kafka_consumer_fetch_records_lag_max{client_id="consumer-ekyc-audit-consumer-1, topic=audit_event, partition=0"} 0.0
+kafka_consumer_fetch_records_lag_max{client_id="consumer-ekyc-audit-consumer-1, topic=audit_event, partition=1"} 0.0
+kafka_consumer_fetch_records_lag_max{client_id="consumer-ekyc-audit-consumer-1, topic=audit_event, partition=2"} 0.0
+```
+
+The exporter's match string concatenates the key properties with `", "`, so a `(.+)`
+capture of the client-id runs **past** the end of the client-id and swallows the
+following key properties. A `client_id` label is supposed to name a consumer; a label
+value containing a comma-separated key list is not one. Every capture is now `([^,]+)`,
+which stops at the comma.
+
+**Measured result:**
+
+```
+kafka_consumer_fetch_records_lag_max{client_id="consumer-ekyc-audit-consumer-1"} 0.0
+kafka_consumer_topic_records_lag{client_id="consumer-ekyc-audit-consumer-1",topic="audit_event"} 0.0
+```
+
+One series each, clean labels — and `ekyc:kafka_consumer_lag:max` now has **1 series**
+in Prometheus (it had 0), and the rule's health is `ok`.
+
+**Status: CLOSED.**
 
 ---
 
@@ -269,6 +459,35 @@ a capability the platform lacks is not current.
 **Severity:** HIGH · **Owner:** Yamin · **Affects:** the DLT, and therefore the staff
 procedure's "what to do when the DLT has messages"
 
+> **⚠️ CORRECTION (08 Dec 2026).** The original text of this finding said the **event path
+> was not affected**, and gave a reason: *"the same `.noTypeInfo()` appears in
+> `EventPublisherConfig:67`, but there it is applied to Spring Boot's auto-configured
+> `JsonSerializer`, whose `setterCalled` is `false`."***
+>
+> **That reason was wrong, and the conclusion with it.** `EventPublisherConfig:66` builds
+> **its own** `JsonSerializer` — it is not Spring Boot's auto-configured one — and it calls
+> **the same** `.noTypeInfo()`. It is the *same idiom on the same class*, so it has the
+> *same* defect.
+>
+> The finding was corrected by **running** it, not by reading it. Measured on the worker's own
+> classpath, with the worker's own `application.yml`:
+>
+> ```
+> EVENT PATH (3-arg DefaultKafkaProducerFactory, .noTypeInfo()):
+>   THREW -> JsonSerializer must be configured with property setters, or via configuration properties; not both
+> FIXED WIRING (plain JsonSerializer):
+>   producer created OK
+> ```
+>
+> And through the template, which is the path the worker actually takes:
+>
+> ```
+> KafkaTemplate.send(...) -> IllegalStateException: JsonSerializer must be configured
+>   with property setters, or via configuration properties; not both
+> ```
+>
+> **So the scope of F-6 is TWO producer serializers, not one.**
+
 **What was measured.** `ekyc-worker/src/main/java/com/ekyc/worker/config/DltValueSerializer.java`:
 
 ```java
@@ -288,11 +507,63 @@ the config carries `spring.json.add.type.headers` (or `spring.json.type.mapping`
 `spring.json.add.type.headers: false` — so the config key **is present** and the assertion
 fires. **Every dead-letter publication fails.**
 
-**Why the event path is not affected.** The same `.noTypeInfo()` appears in
-`EventPublisherConfig:67`, but there it is applied to Spring Boot's **auto-configured**
-`JsonSerializer`, whose `setterCalled` is `false`. `DltValueSerializer` builds **its own**
-instance and sets the flag. Same idiom, different outcome — which is why the event path
-works and the DLT path does not.
+**Why the assertion fires on the key's PRESENCE, not its value.** Read out of the shipped
+bytecode of `spring-kafka-3.3.16`, `JsonSerializer.configure()`:
+
+```
+26: getfield      setterCalled
+30: ifeq          55            // !setterCalled -> fine
+33: containsKey   "spring.json.add.type.headers"
+41: ifne          59            // present -> FAIL
+44: containsKey   "spring.json.type.mapping"
+52: ifne          59            // present -> FAIL
+60: Assert.state(false, "JsonSerializer must be configured with property setters, or via configuration properties; not both")
+```
+
+`Map.containsKey` — so `spring.json.add.type.headers: false` trips it exactly as `true`
+would. And `noTypeInfo()` is the route to `setterCalled`:
+
+```
+noTypeInfo()  -> setAddTypeInfo(false)  ->  setterCalled = true
+```
+
+**The event path has the same defect.** `EventPublisherConfig:66` builds its own
+`JsonSerializer` with the same `.noTypeInfo()`. Its producer factory is
+`new DefaultKafkaProducerFactory<>(config, keySerializer, eventEnvelopeJsonSerializer)` —
+the **three-argument** constructor, which the shipped bytecode shows passes
+`configureSerializers = true`, so the factory DOES call `configure()` on the serializer
+with the producer's config map.
+
+And that map contains the key: `spring.json.add.type.headers` sits under the shared
+`kafka.properties` block, and `kafkaProperties.buildProducerProperties()` copies it in.
+Measured:
+
+```
+buildProducerProperties contains the key? true
+value = false
+```
+
+**The exception is raised by `createProducer()`, which `KafkaTemplate` calls on the FIRST
+SEND.** So it fails when the worker publishes, not at startup — and nothing about the
+application's health or readiness reports it.
+
+**Why the integration tests did not catch either path.** `OutboxPublisherIT` builds its own
+factory with a config map of `bootstrap.servers`, `acks`, `retries` and
+`enable.idempotence` — and **not** `spring.json.add.type.headers`. The key's **absence** is
+the only reason the assertion did not fire there. The IT proved the publishing path works;
+it could not prove it works with the configuration the worker actually runs with. This is
+the same shape as the finding about the test fixture in `ekyc-api`: **a test that stands in
+for production is not evidence.**
+
+**The consumer path is NOT affected, and this was measured rather than assumed.** The
+consumer uses `ErrorHandlingDeserializer` wrapping `JsonDeserializer`, and
+`JsonDeserializer`'s assertion tests `configsHasOurKeys(configs)` — its OWN keys — not the
+serializer's `spring.json.add.type.headers`. The worker calls no setter on it, so
+`setterCalled` stays false. Measured:
+
+```
+CONSUMER deserializer configure(): OK (no assertion)
+```
 
 **Proven with a D110 break, both directions.** A probe test was built against both
 variants:
@@ -306,9 +577,36 @@ The fix is **one line** — construct the serializer **without** calling a sette
 `setterCalled` stays `false` and `configure()` may legally apply
 `spring.json.add.type.headers`.
 
-**Status: OPEN — proven, not pushed.** The fix is in `ekyc-worker`, which this task may
-read but never push to. It is handed off with the probe and the proof in
-`WORKER-HANDOFF.md`.
+**And the fix does not change the wire format.** Constructed plainly, `configure()` is what
+honours `spring.json.add.type.headers: false` — so the type headers stay OFF, exactly as
+before. Measured on this build:
+
+```
+plain + configure(spring.json.add.type.headers=false) -> isAddTypeInfo() = false
+plain + configure(empty)                              -> isAddTypeInfo() = true
+noTypeInfo() + configure(spring.json.add.type.headers=false) -> IllegalStateException
+```
+
+The old idiom set the flag at construction; the new one sets it at configuration time. The
+outcome the platform depends on — no Java class names coupled into the payload — is
+identical.
+
+**D110 measured, both directions, on the worker's own suite:**
+
+| Build | Result |
+|---|---|
+| Unfixed (`.noTypeInfo()` in both serializers) | **6 tests fail** — 3 DLT, 3 event — each with `IllegalStateException: JsonSerializer must be configured with property setters, or via configuration properties; not both` |
+| Fixed (plain `JsonSerializer`) | **23/23 green** |
+
+**Status: OPEN — the fix is ON A PR, not merged.** The fix is in `ekyc-worker`, which
+this task may read but never push to. It was handed off with the probe and the proof in
+`WORKER-HANDOFF.md`, and the handover was accepted: the fix is now **PR #34** on
+`ekyc-worker` (`fix/10.9-worker-metrics-endpoint`), carrying F-6, F-2/F-3 and F-8
+together.
+
+**Why this is still OPEN rather than CLOSED.** A fix that is written in a transcript and
+not merged is not a fix. The PR is open and reviewed-by-nobody; until it is merged and
+the branch is deployed, the dead-letter path is still broken in every environment.
 
 **Written reason it is not deferred:** the DLT is the platform's **last line of defence**.
 Every message that lands there has already failed its retries. If the DLT cannot be
@@ -651,21 +949,26 @@ person, not a commit. It is on the pilot checklist as condition 10.
 | Finding | Severity | Status | Where the fix goes |
 |---|---|---|---|
 | **F-1** no prod deployment path | HIGH | **OPEN** | product + infra — a decision, not a patch |
-| **F-2** worker exports no metrics | HIGH | **HALF FIXED** | infra half **fixed here**; worker half in `ekyc-worker` |
-| **F-3** no Micrometer/Kafka MBeans | HIGH | **OPEN** | `ekyc-worker` |
+| **F-2** worker exports no metrics | HIGH | 🟠 **infra half CLOSED and merged; worker half ON A PR** | infra **merged here**; worker half on **PR #34** |
+| **F-3** no Micrometer/Kafka MBeans | HIGH | 🟠 **ON A PR, not merged** | `ekyc-worker` — **PR #34** |
 | **F-4** audit chain never verified | HIGH | **OPEN** | `ekyc-worker` |
 | **F-5** no webhooks delivered | HIGH | **OPEN** | `ekyc-worker` |
-| **F-6** every DLT publication fails | HIGH | **OPEN — fix PROVEN** | `ekyc-worker` |
+| **F-6** every DLT publication fails | HIGH | **OPEN — fix ON PR #34, not merged** | `ekyc-worker` |
 | **F-7** API publishes no histogram buckets | HIGH | **OPEN** | `ekyc-api` — **found 08 Dec 2026, re-measuring the alert count** |
+| **F-8** Kafka per-topic lag never produced | HIGH | 🟠 **ON PR #34, not merged** | `ekyc-worker` — found while fixing F-2 |
 | **10.6 F-02** `/internal/**` guard | HIGH | **OPEN** | infra — **decision request written** |
 | **10.6 `ekyc-web` ×4** | — | **OPEN** | `ekyc-web` — handed off |
 | **10.7 §6** | — | ✅ **CLOSED** | — |
 | **10.8** copy | — | ✅ copy merged | `ekyc-web` @ `a66c08c` |
 | **10.8** native-speaker review | — | **OPEN** | a person |
 
-**Seven HIGH findings, of which one half is fixed in this repo.** **Nothing was silently
-deferred.** Every finding that is not on the post-pilot list is on the pilot checklist,
-with a reason.
+**Seven HIGH findings, of which NONE is fully closed.** F-2's infra half is merged and
+proved; its worker half, and F-3, F-6 and F-8 with it, are on **PR #34** against
+`ekyc-worker` — proven and reviewed-by-nobody. A PR that is open is still a fix in a
+transcript, so none of them is counted as closed.
+
+**Nothing was silently deferred.** Every finding that is not on the post-pilot list is on
+the pilot checklist, with a reason.
 
 **F-7 was found after this document was first written**, while re-measuring the alert
 count for F-2 rather than carrying the earlier draft's "four alerts cannot fire" forward
