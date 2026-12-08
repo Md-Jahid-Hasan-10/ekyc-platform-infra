@@ -269,6 +269,34 @@ jobs:
             docker volume rm "$grafana_volume" 2>/dev/null || true
           fi
           docker compose up -d grafana
+          #
+          # WAIT FOR THE DASHBOARDS, NOT FOR GRAFANA.
+          #
+          # The wait below used to be for /api/health, and it was a race:
+          # Grafana's health endpoint goes green BEFORE the dashboard
+          # provisioner has finished, so the check that follows could read
+          # an empty dashboard list and report that all eight dashboards
+          # were missing. Measured on 09 Dec 2026: the run at `f036c0f`
+          # failed with
+          #
+          #     provisioned:
+          #     Grafana did not provision: ekyc-infrastructure, ekyc-journey-funnel,
+          #     ekyc-platform-overview, ekyc-step-latency, ekyc-tenant-activity,
+          #     ekyc-the-audit-chain, ekyc-the-pilot, ekyc-the-worker
+          #
+          # ...while the PREVIOUS commit of the same files passed the same
+          # step. Nothing in the dashboards changed between them, so the
+          # difference was TIMING, not content.
+          #
+          # "Grafana is healthy" and "Grafana has provisioned the
+          # dashboards" are different facts, and only the second one is
+          # what this check is about. So the wait is now for the
+          # dashboards themselves: the search API is polled until it
+          # returns the expected count, or the attempt limit is reached.
+          #
+          # The health check is still run first, because a Grafana that
+          # never comes up should say so plainly rather than as a
+          # dashboard-count timeout.
           for i in $(seq 1 30); do
             if curl -s -o /dev/null -w "%{http_code}" http://localhost:3000/api/health \
                 | grep -q '^200$'; then
@@ -279,6 +307,19 @@ jobs:
           curl -s -o /dev/null -w "%{http_code}" http://localhost:3000/api/health \
             | grep -q '^200$' \
             || { echo "Grafana never became healthy"; docker compose logs grafana | tail -30; exit 1; }
+
+          # The number of dashboards on disk. It is read from the files, not
+          # hard-coded, so adding a dashboard does not make this wait wrong.
+          expected_dashboards=$(ls -1 grafana/dashboards/*.json 2>/dev/null | wc -l | tr -d ' ')
+          for i in $(seq 1 30); do
+            provisioned=$(curl -s "http://localhost:3000/api/search?type=dash-db" \
+              | python3 -c 'import json,sys; print(len(json.load(sys.stdin)))' 2>/dev/null || echo 0)
+            if [ "$provisioned" -ge "$expected_dashboards" ]; then
+              break
+            fi
+            sleep 2
+          done
+          echo "dashboards provisioned: ${provisioned} of ${expected_dashboards} expected"
 
       # Grafana's own provisioning log. "finished to provision dashboards"
       # on its own is NOT evidence of anything -- it is printed when the
