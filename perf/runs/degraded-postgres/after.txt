@@ -1,0 +1,7 @@
+# pool state after
+hikaricp_connections_pending{pool="ekyc-api-pool"} 0.0
+hikaricp_connections_timeout_total{pool="ekyc-api-pool"} 0.0
+
+# health after
+HTTP 200
+{"status":"UP","groups":["liveness","readiness"]}

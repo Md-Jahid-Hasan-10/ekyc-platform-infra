@@ -1,0 +1,29 @@
+# postgres server settings
+max_connections=100
+superuser_reserved_connections=3
+
+# connection counts by state
+
+active=1
+idle=21
+
+# connections by database
+
+ekyc=22
+
+# connections by role (the proxy for the per-schema pools)
+ek_admin=12
+ekyc_audit_retention=1
+ekyc_client_app=3
+ekyc_record_view=1
+ekyc_session_app=2
+ekyc_shared_owner=2
+ekyc_shared_publisher=1
+ekyc_webhook_service=1
+
+
+# active (not idle) connections by role
+ek_admin=1
+
+# slow queries (pg_stat_statements if available)
+0

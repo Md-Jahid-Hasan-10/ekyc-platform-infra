@@ -1,0 +1,27 @@
+# degraded counter during
+
+# rejections during (by limit)
+
+# health during
+{"data":null,"error":{"code":"rate_limit.exceeded","message":"Too many requests. Please retry later.","details":{"retryAfterSeconds":60}},"requestId":"3bfc31fe-7b17-4d21-8f6c-eabff4913d42"}
+
+# readiness during
+{"data":null,"error":{"code":"rate_limit.exceeded","message":"Too many requests. Please retry later.","details":{"retryAfterSeconds":60}},"requestId":"b7a8b2f6-0887-43c9-8b2d-5dc63adb6daa"}
+
+# liveness during
+{"data":null,"error":{"code":"rate_limit.exceeded","message":"Too many requests. Please retry later.","details":{"retryAfterSeconds":60}},"requestId":"4cfde55f-54db-4074-932d-2c09b7725a89"}
+
+# served vs refused (from the k6 summary)
+
+=== /home/bs01047/Desktop/eKYC/eKYC/ekyc-platform-infra/perf/runs/degraded-redis
+  offered target      : ? req/s
+  achieved            : 5.0370484215414 req/s
+  iterations          : 535 (dropped: 6)
+  rate limited (429)  : 342
+  platform errors     : 0
+  step refusals (422) : n/a
+  session_creation  : p50=1504.2579895 p95=2263.40687475 p99=3051.94214125 measured=176
+  step_submission   : p50=1024.950128 p95=1050.90311745 p99=1056.1240962900001 measured=10
+  records_read      : p50=1504.091851 p95=2008.2318942 p99=3038.85631064 measured=177
+  resume_request    : p50=1005.9502855000001 p95=1009.9705139499999 p99=1010.32786759 measured=2
+  ok rates            : creation=0.05113636363636364 step=0.6 records=0.04519774011299435 resume=0

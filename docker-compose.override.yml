@@ -160,6 +160,25 @@ services:
       EKYC_LOKI_URL: http://loki:3100
       EKYC_LOKI_PUSH_URL: http://loki:3100/loki/api/v1/push
       MANAGEMENT_ENDPOINTS_WEB_EXPOSURE_INCLUDE: health,info,prometheus,metrics
+      # The rate limiter's limits. They are configuration, not constants, and
+      # the performance suite (task 10.5) needs to raise them to measure the
+      # platform's own capacity — the default per-ip limit of 300/min binds
+      # first on a single-host load generator, so every request above 5 rps
+      # is answered with a 429 and the run measures the limiter rather than
+      # the platform.
+      #
+      # They are passed through from the host so the limit can be changed for
+      # a run WITHOUT editing this file, and so that the limit-bound run and
+      # the capacity run are two runs of the SAME container image with one
+      # variable changed — which is what makes them comparable.
+      #
+      # The defaults below are the platform's own defaults, so a run with no
+      # environment set measures the platform as the bank meets it.
+      EKYC_RATE_LIMIT_PER_CLIENT: ${EKYC_RATE_LIMIT_PER_CLIENT:-600}
+      EKYC_RATE_LIMIT_PER_SESSION: ${EKYC_RATE_LIMIT_PER_SESSION:-120}
+      EKYC_RATE_LIMIT_PER_IP: ${EKYC_RATE_LIMIT_PER_IP:-300}
+      EKYC_RATE_LIMIT_RESUME_IP: ${EKYC_RATE_LIMIT_RESUME_IP:-10}
+      EKYC_RATE_LIMIT_RESUME_SESSION: ${EKYC_RATE_LIMIT_RESUME_SESSION:-5}
     command: ["./mvnw", "spring-boot:run"]
     ports:
       - "${EKYC_API_PORT:-8080}:8080"

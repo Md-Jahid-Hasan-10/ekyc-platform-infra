@@ -1,0 +1,582 @@
+# HELP application_ready_time_seconds Time taken for the application to be ready to service requests
+# TYPE application_ready_time_seconds gauge
+application_ready_time_seconds{main_application_class="com.ekyc.api.EkycApiApplication"} 4.494
+# HELP application_started_time_seconds Time taken to start the application
+# TYPE application_started_time_seconds gauge
+application_started_time_seconds{main_application_class="com.ekyc.api.EkycApiApplication"} 3.982
+# HELP disk_free_bytes Usable space for path
+# TYPE disk_free_bytes gauge
+disk_free_bytes{path="/app/."} 3.27083790336E11
+# HELP disk_total_bytes Total space for path
+# TYPE disk_total_bytes gauge
+disk_total_bytes{path="/app/."} 4.8786354176E11
+# HELP ekyc_journey_step_completions_total Journey steps that reached a terminal outcome.
+# TYPE ekyc_journey_step_completions_total counter
+ekyc_journey_step_completions_total{outcome="SUCCESS",step="BRANCH_DETAILS"} 3977.0
+ekyc_journey_step_completions_total{outcome="SUCCESS",step="FACE_MATCH"} 3986.0
+ekyc_journey_step_completions_total{outcome="SUCCESS",step="ID_VERIFICATION"} 3996.0
+ekyc_journey_step_completions_total{outcome="SUCCESS",step="LIVENESS"} 3990.0
+ekyc_journey_step_completions_total{outcome="SUCCESS",step="PHONE_OTP"} 3989.0
+# HELP ekyc_journey_step_duration_seconds  
+# TYPE ekyc_journey_step_duration_seconds histogram
+ekyc_journey_step_duration_seconds_bucket{step="BRANCH_DETAILS",le="0.1"} 4188
+ekyc_journey_step_duration_seconds_bucket{step="BRANCH_DETAILS",le="0.25"} 4369
+ekyc_journey_step_duration_seconds_bucket{step="BRANCH_DETAILS",le="0.5"} 4405
+ekyc_journey_step_duration_seconds_bucket{step="BRANCH_DETAILS",le="1.0"} 4416
+ekyc_journey_step_duration_seconds_bucket{step="BRANCH_DETAILS",le="2.0"} 4418
+ekyc_journey_step_duration_seconds_bucket{step="BRANCH_DETAILS",le="5.0"} 4418
+ekyc_journey_step_duration_seconds_bucket{step="BRANCH_DETAILS",le="10.0"} 4418
+ekyc_journey_step_duration_seconds_bucket{step="BRANCH_DETAILS",le="+Inf"} 4418
+ekyc_journey_step_duration_seconds_count{step="BRANCH_DETAILS"} 4418
+ekyc_journey_step_duration_seconds_sum{step="BRANCH_DETAILS"} 75.151168917
+ekyc_journey_step_duration_seconds_bucket{step="FACE_MATCH",le="0.1"} 4221
+ekyc_journey_step_duration_seconds_bucket{step="FACE_MATCH",le="0.25"} 4318
+ekyc_journey_step_duration_seconds_bucket{step="FACE_MATCH",le="0.5"} 4354
+ekyc_journey_step_duration_seconds_bucket{step="FACE_MATCH",le="1.0"} 4362
+ekyc_journey_step_duration_seconds_bucket{step="FACE_MATCH",le="2.0"} 4363
+ekyc_journey_step_duration_seconds_bucket{step="FACE_MATCH",le="5.0"} 4363
+ekyc_journey_step_duration_seconds_bucket{step="FACE_MATCH",le="10.0"} 4363
+ekyc_journey_step_duration_seconds_bucket{step="FACE_MATCH",le="+Inf"} 4363
+ekyc_journey_step_duration_seconds_count{step="FACE_MATCH"} 4363
+ekyc_journey_step_duration_seconds_sum{step="FACE_MATCH"} 57.894614467
+ekyc_journey_step_duration_seconds_bucket{step="ID_VERIFICATION",le="0.1"} 4169
+ekyc_journey_step_duration_seconds_bucket{step="ID_VERIFICATION",le="0.25"} 4265
+ekyc_journey_step_duration_seconds_bucket{step="ID_VERIFICATION",le="0.5"} 4292
+ekyc_journey_step_duration_seconds_bucket{step="ID_VERIFICATION",le="1.0"} 4297
+ekyc_journey_step_duration_seconds_bucket{step="ID_VERIFICATION",le="2.0"} 4301
+ekyc_journey_step_duration_seconds_bucket{step="ID_VERIFICATION",le="5.0"} 4301
+ekyc_journey_step_duration_seconds_bucket{step="ID_VERIFICATION",le="10.0"} 4301
+ekyc_journey_step_duration_seconds_bucket{step="ID_VERIFICATION",le="+Inf"} 4301
+ekyc_journey_step_duration_seconds_count{step="ID_VERIFICATION"} 4301
+ekyc_journey_step_duration_seconds_sum{step="ID_VERIFICATION"} 61.218523655
+ekyc_journey_step_duration_seconds_bucket{step="LIVENESS",le="0.1"} 4193
+ekyc_journey_step_duration_seconds_bucket{step="LIVENESS",le="0.25"} 4296
+ekyc_journey_step_duration_seconds_bucket{step="LIVENESS",le="0.5"} 4320
+ekyc_journey_step_duration_seconds_bucket{step="LIVENESS",le="1.0"} 4325
+ekyc_journey_step_duration_seconds_bucket{step="LIVENESS",le="2.0"} 4325
+ekyc_journey_step_duration_seconds_bucket{step="LIVENESS",le="5.0"} 4325
+ekyc_journey_step_duration_seconds_bucket{step="LIVENESS",le="10.0"} 4325
+ekyc_journey_step_duration_seconds_bucket{step="LIVENESS",le="+Inf"} 4325
+ekyc_journey_step_duration_seconds_count{step="LIVENESS"} 4325
+ekyc_journey_step_duration_seconds_sum{step="LIVENESS"} 50.58820525
+ekyc_journey_step_duration_seconds_bucket{step="PHONE_OTP",le="0.1"} 4040
+ekyc_journey_step_duration_seconds_bucket{step="PHONE_OTP",le="0.25"} 4191
+ekyc_journey_step_duration_seconds_bucket{step="PHONE_OTP",le="0.5"} 4220
+ekyc_journey_step_duration_seconds_bucket{step="PHONE_OTP",le="1.0"} 4227
+ekyc_journey_step_duration_seconds_bucket{step="PHONE_OTP",le="2.0"} 4227
+ekyc_journey_step_duration_seconds_bucket{step="PHONE_OTP",le="5.0"} 4227
+ekyc_journey_step_duration_seconds_bucket{step="PHONE_OTP",le="10.0"} 4227
+ekyc_journey_step_duration_seconds_bucket{step="PHONE_OTP",le="+Inf"} 4227
+ekyc_journey_step_duration_seconds_count{step="PHONE_OTP"} 4227
+ekyc_journey_step_duration_seconds_sum{step="PHONE_OTP"} 62.39020005
+# HELP ekyc_journey_step_duration_seconds_max  
+# TYPE ekyc_journey_step_duration_seconds_max gauge
+ekyc_journey_step_duration_seconds_max{step="BRANCH_DETAILS"} 0.246430687
+ekyc_journey_step_duration_seconds_max{step="FACE_MATCH"} 0.016692685
+ekyc_journey_step_duration_seconds_max{step="ID_VERIFICATION"} 0.339676317
+ekyc_journey_step_duration_seconds_max{step="LIVENESS"} 0.010991378
+ekyc_journey_step_duration_seconds_max{step="PHONE_OTP"} 0.580938169
+# HELP ekyc_kyc_sessions_active KYC sessions currently in flight, across all tenants.
+# TYPE ekyc_kyc_sessions_active gauge
+ekyc_kyc_sessions_active 417278.0
+# HELP ekyc_kyc_sessions_by_status KYC sessions currently in flight, by status.
+# TYPE ekyc_kyc_sessions_by_status gauge
+ekyc_kyc_sessions_by_status{status="IN_PROGRESS"} 417278.0
+# HELP ekyc_rate_limit_degraded_total Rate-limit decisions taken on the degraded in-memory ceiling, because Redis was unreachable.
+# TYPE ekyc_rate_limit_degraded_total counter
+ekyc_rate_limit_degraded_total 0.0
+# HELP ekyc_requests_total Requests served, per tenant.
+# TYPE ekyc_requests_total counter
+ekyc_requests_total{tenant="726fae34-b1f6-43fa-86da-67d90dc5ae12"} 377816.0
+ekyc_requests_total{tenant="9252004f-2f0a-43da-aaf7-fc79f1b0af18"} 408135.0
+ekyc_requests_total{tenant="aa171410-a929-468b-91f4-672c090eb068"} 384076.0
+# HELP executor_active_threads The approximate number of threads that are actively executing tasks
+# TYPE executor_active_threads gauge
+executor_active_threads{name="applicationTaskExecutor"} 0.0
+executor_active_threads{name="taskScheduler"} 0.0
+# HELP executor_completed_tasks_total The approximate total number of tasks that have completed execution
+# TYPE executor_completed_tasks_total counter
+executor_completed_tasks_total{name="applicationTaskExecutor"} 0.0
+executor_completed_tasks_total{name="taskScheduler"} 140.0
+# HELP executor_pool_core_threads The core number of threads for the pool
+# TYPE executor_pool_core_threads gauge
+executor_pool_core_threads{name="applicationTaskExecutor"} 8.0
+executor_pool_core_threads{name="taskScheduler"} 1.0
+# HELP executor_pool_max_threads The maximum allowed number of threads in the pool
+# TYPE executor_pool_max_threads gauge
+executor_pool_max_threads{name="applicationTaskExecutor"} 2.147483647E9
+executor_pool_max_threads{name="taskScheduler"} 2.147483647E9
+# HELP executor_pool_size_threads The current number of threads in the pool
+# TYPE executor_pool_size_threads gauge
+executor_pool_size_threads{name="applicationTaskExecutor"} 0.0
+executor_pool_size_threads{name="taskScheduler"} 1.0
+# HELP executor_queue_remaining_tasks The number of additional elements that this queue can ideally accept without blocking
+# TYPE executor_queue_remaining_tasks gauge
+executor_queue_remaining_tasks{name="applicationTaskExecutor"} 2.147483647E9
+executor_queue_remaining_tasks{name="taskScheduler"} 2.147483647E9
+# HELP executor_queued_tasks The approximate number of tasks that are queued for execution
+# TYPE executor_queued_tasks gauge
+executor_queued_tasks{name="applicationTaskExecutor"} 0.0
+executor_queued_tasks{name="taskScheduler"} 2.0
+# HELP hikaricp_connections Total connections
+# TYPE hikaricp_connections gauge
+hikaricp_connections{pool="ekyc-api-pool"} 2.0
+# HELP hikaricp_connections_acquire_seconds Connection acquire time
+# TYPE hikaricp_connections_acquire_seconds summary
+hikaricp_connections_acquire_seconds_count{pool="ekyc-api-pool"} 510
+hikaricp_connections_acquire_seconds_sum{pool="ekyc-api-pool"} 0.048039896
+# HELP hikaricp_connections_acquire_seconds_max Connection acquire time
+# TYPE hikaricp_connections_acquire_seconds_max gauge
+hikaricp_connections_acquire_seconds_max{pool="ekyc-api-pool"} 1.98442E-4
+# HELP hikaricp_connections_active Active connections
+# TYPE hikaricp_connections_active gauge
+hikaricp_connections_active{pool="ekyc-api-pool"} 0.0
+# HELP hikaricp_connections_creation_seconds Connection creation time
+# TYPE hikaricp_connections_creation_seconds summary
+hikaricp_connections_creation_seconds_count{pool="ekyc-api-pool"} 4
+hikaricp_connections_creation_seconds_sum{pool="ekyc-api-pool"} 0.108
+# HELP hikaricp_connections_creation_seconds_max Connection creation time
+# TYPE hikaricp_connections_creation_seconds_max gauge
+hikaricp_connections_creation_seconds_max{pool="ekyc-api-pool"} 0.0
+# HELP hikaricp_connections_idle Idle connections
+# TYPE hikaricp_connections_idle gauge
+hikaricp_connections_idle{pool="ekyc-api-pool"} 2.0
+# HELP hikaricp_connections_max Max connections
+# TYPE hikaricp_connections_max gauge
+hikaricp_connections_max{pool="ekyc-api-pool"} 10.0
+# HELP hikaricp_connections_min Min connections
+# TYPE hikaricp_connections_min gauge
+hikaricp_connections_min{pool="ekyc-api-pool"} 2.0
+# HELP hikaricp_connections_pending Pending threads
+# TYPE hikaricp_connections_pending gauge
+hikaricp_connections_pending{pool="ekyc-api-pool"} 0.0
+# HELP hikaricp_connections_timeout_total Connection timeout total count
+# TYPE hikaricp_connections_timeout_total counter
+hikaricp_connections_timeout_total{pool="ekyc-api-pool"} 0.0
+# HELP hikaricp_connections_usage_seconds Connection usage time
+# TYPE hikaricp_connections_usage_seconds summary
+hikaricp_connections_usage_seconds_count{pool="ekyc-api-pool"} 510
+hikaricp_connections_usage_seconds_sum{pool="ekyc-api-pool"} 0.012
+# HELP hikaricp_connections_usage_seconds_max Connection usage time
+# TYPE hikaricp_connections_usage_seconds_max gauge
+hikaricp_connections_usage_seconds_max{pool="ekyc-api-pool"} 0.0
+# HELP http_server_requests_active_seconds  
+# TYPE http_server_requests_active_seconds summary
+http_server_requests_active_seconds_count{exception="none",method="GET",outcome="SUCCESS",status="200",uri="UNKNOWN"} 2
+http_server_requests_active_seconds_sum{exception="none",method="GET",outcome="SUCCESS",status="200",uri="UNKNOWN"} 0.013719866
+http_server_requests_active_seconds_count{exception="none",method="POST",outcome="SUCCESS",status="200",uri="UNKNOWN"} 0
+http_server_requests_active_seconds_sum{exception="none",method="POST",outcome="SUCCESS",status="200",uri="UNKNOWN"} 0.0
+# HELP http_server_requests_active_seconds_max  
+# TYPE http_server_requests_active_seconds_max gauge
+http_server_requests_active_seconds_max{exception="none",method="GET",outcome="SUCCESS",status="200",uri="UNKNOWN"} 0.009882247
+http_server_requests_active_seconds_max{exception="none",method="POST",outcome="SUCCESS",status="200",uri="UNKNOWN"} 0.0
+# HELP http_server_requests_seconds  
+# TYPE http_server_requests_seconds summary
+http_server_requests_seconds_count{error="none",exception="none",method="GET",outcome="SUCCESS",status="200",uri="/actuator/health"} 128
+http_server_requests_seconds_sum{error="none",exception="none",method="GET",outcome="SUCCESS",status="200",uri="/actuator/health"} 2.574503734
+http_server_requests_seconds_count{error="none",exception="none",method="GET",outcome="SUCCESS",status="200",uri="/actuator/health/**"} 254
+http_server_requests_seconds_sum{error="none",exception="none",method="GET",outcome="SUCCESS",status="200",uri="/actuator/health/**"} 3.473853421
+http_server_requests_seconds_count{error="none",exception="none",method="GET",outcome="SUCCESS",status="200",uri="/actuator/prometheus"} 408
+http_server_requests_seconds_sum{error="none",exception="none",method="GET",outcome="SUCCESS",status="200",uri="/actuator/prometheus"} 6.94581606
+http_server_requests_seconds_count{error="none",exception="none",method="GET",outcome="SUCCESS",status="200",uri="/api/v1/client/config-versions/active"} 42
+http_server_requests_seconds_sum{error="none",exception="none",method="GET",outcome="SUCCESS",status="200",uri="/api/v1/client/config-versions/active"} 0.468994228
+http_server_requests_seconds_count{error="none",exception="none",method="GET",outcome="SUCCESS",status="200",uri="/api/v1/kyc-records"} 338125
+http_server_requests_seconds_sum{error="none",exception="none",method="GET",outcome="SUCCESS",status="200",uri="/api/v1/kyc-records"} 167089.365068103
+http_server_requests_seconds_count{error="none",exception="none",method="GET",outcome="SUCCESS",status="200",uri="/verify/v1/session"} 396920
+http_server_requests_seconds_sum{error="none",exception="none",method="GET",outcome="SUCCESS",status="200",uri="/verify/v1/session"} 57774.935250059
+http_server_requests_seconds_count{error="none",exception="none",method="POST",outcome="CLIENT_ERROR",status="400",uri="/api/v1/auth/login"} 2
+http_server_requests_seconds_sum{error="none",exception="none",method="POST",outcome="CLIENT_ERROR",status="400",uri="/api/v1/auth/login"} 0.272389472
+http_server_requests_seconds_count{error="none",exception="none",method="POST",outcome="CLIENT_ERROR",status="422",uri="/verify/v1/steps/{stepType}"} 1696
+http_server_requests_seconds_sum{error="none",exception="none",method="POST",outcome="CLIENT_ERROR",status="422",uri="/verify/v1/steps/{stepType}"} 116.166751454
+http_server_requests_seconds_count{error="none",exception="none",method="POST",outcome="SUCCESS",status="200",uri="/api/v1/sessions/exchange"} 4482
+http_server_requests_seconds_sum{error="none",exception="none",method="POST",outcome="SUCCESS",status="200",uri="/api/v1/sessions/exchange"} 11.638431336
+http_server_requests_seconds_count{error="none",exception="none",method="POST",outcome="SUCCESS",status="200",uri="/verify/v1/steps/{stepType}"} 19938
+http_server_requests_seconds_sum{error="none",exception="none",method="POST",outcome="SUCCESS",status="200",uri="/verify/v1/steps/{stepType}"} 795.204699862
+http_server_requests_seconds_count{error="none",exception="none",method="POST",outcome="SUCCESS",status="201",uri="/api/v1/kyc-sessions"} 413305
+http_server_requests_seconds_sum{error="none",exception="none",method="POST",outcome="SUCCESS",status="201",uri="/api/v1/kyc-sessions"} 34229.458318301
+http_server_requests_seconds_count{error="none",exception="none",method="POST",outcome="SUCCESS",status="202",uri="/verify/v1/resume"} 187
+http_server_requests_seconds_sum{error="none",exception="none",method="POST",outcome="SUCCESS",status="202",uri="/verify/v1/resume"} 13.69249217
+# HELP http_server_requests_seconds_max  
+# TYPE http_server_requests_seconds_max gauge
+http_server_requests_seconds_max{error="none",exception="none",method="GET",outcome="SUCCESS",status="200",uri="/actuator/health"} 0.01445485
+http_server_requests_seconds_max{error="none",exception="none",method="GET",outcome="SUCCESS",status="200",uri="/actuator/health/**"} 0.034065208
+http_server_requests_seconds_max{error="none",exception="none",method="GET",outcome="SUCCESS",status="200",uri="/actuator/prometheus"} 0.040110317
+http_server_requests_seconds_max{error="none",exception="none",method="GET",outcome="SUCCESS",status="200",uri="/api/v1/client/config-versions/active"} 0.015045111
+http_server_requests_seconds_max{error="none",exception="none",method="GET",outcome="SUCCESS",status="200",uri="/api/v1/kyc-records"} 0.06102383
+http_server_requests_seconds_max{error="none",exception="none",method="GET",outcome="SUCCESS",status="200",uri="/verify/v1/session"} 0.6118643
+http_server_requests_seconds_max{error="none",exception="none",method="POST",outcome="CLIENT_ERROR",status="400",uri="/api/v1/auth/login"} 0.0
+http_server_requests_seconds_max{error="none",exception="none",method="POST",outcome="CLIENT_ERROR",status="422",uri="/verify/v1/steps/{stepType}"} 0.084827891
+http_server_requests_seconds_max{error="none",exception="none",method="POST",outcome="SUCCESS",status="200",uri="/api/v1/sessions/exchange"} 0.010042547
+http_server_requests_seconds_max{error="none",exception="none",method="POST",outcome="SUCCESS",status="200",uri="/verify/v1/steps/{stepType}"} 0.584675507
+http_server_requests_seconds_max{error="none",exception="none",method="POST",outcome="SUCCESS",status="201",uri="/api/v1/kyc-sessions"} 0.612395214
+http_server_requests_seconds_max{error="none",exception="none",method="POST",outcome="SUCCESS",status="202",uri="/verify/v1/resume"} 0.006995134
+# HELP jdbc_connections_active Current number of active connections that have been allocated from the data source.
+# TYPE jdbc_connections_active gauge
+jdbc_connections_active{name="dataSource"} 0.0
+# HELP jdbc_connections_idle Number of established but idle connections.
+# TYPE jdbc_connections_idle gauge
+jdbc_connections_idle{name="dataSource"} 2.0
+# HELP jdbc_connections_max Maximum number of active connections that can be allocated at the same time.
+# TYPE jdbc_connections_max gauge
+jdbc_connections_max{name="dataSource"} 10.0
+# HELP jdbc_connections_min Minimum number of idle connections in the pool.
+# TYPE jdbc_connections_min gauge
+jdbc_connections_min{name="dataSource"} 2.0
+# HELP jvm_info JVM version info
+# TYPE jvm_info gauge
+jvm_info{runtime="OpenJDK Runtime Environment",vendor="Eclipse Adoptium",version="21.0.13.1+2-LTS"} 1
+# HELP jvm_buffer_count_buffers An estimate of the number of buffers in the pool
+# TYPE jvm_buffer_count_buffers gauge
+jvm_buffer_count_buffers{id="direct"} 81.0
+jvm_buffer_count_buffers{id="mapped"} 0.0
+jvm_buffer_count_buffers{id="mapped - 'non-volatile memory'"} 0.0
+# HELP jvm_buffer_memory_used_bytes An estimate of the memory that the Java virtual machine is using for this buffer pool
+# TYPE jvm_buffer_memory_used_bytes gauge
+jvm_buffer_memory_used_bytes{id="direct"} 9027585.0
+jvm_buffer_memory_used_bytes{id="mapped"} 0.0
+jvm_buffer_memory_used_bytes{id="mapped - 'non-volatile memory'"} 0.0
+# HELP jvm_buffer_total_capacity_bytes An estimate of the total capacity of the buffers in this pool
+# TYPE jvm_buffer_total_capacity_bytes gauge
+jvm_buffer_total_capacity_bytes{id="direct"} 9027584.0
+jvm_buffer_total_capacity_bytes{id="mapped"} 0.0
+jvm_buffer_total_capacity_bytes{id="mapped - 'non-volatile memory'"} 0.0
+# HELP jvm_classes_loaded_classes The number of classes that are currently loaded in the Java virtual machine
+# TYPE jvm_classes_loaded_classes gauge
+jvm_classes_loaded_classes 19660.0
+# HELP jvm_classes_unloaded_classes_total The number of classes unloaded in the Java virtual machine
+# TYPE jvm_classes_unloaded_classes_total counter
+jvm_classes_unloaded_classes_total 590.0
+# HELP jvm_compilation_time_ms_total The approximate accumulated elapsed time spent in compilation
+# TYPE jvm_compilation_time_ms_total counter
+jvm_compilation_time_ms_total{compiler="HotSpot 64-Bit Tiered Compilers"} 10157.0
+# HELP jvm_gc_concurrent_phase_time_seconds Time spent in concurrent phase
+# TYPE jvm_gc_concurrent_phase_time_seconds summary
+jvm_gc_concurrent_phase_time_seconds_count{action="end of concurrent GC pause",cause="No GC",gc="G1 Concurrent GC"} 518
+jvm_gc_concurrent_phase_time_seconds_sum{action="end of concurrent GC pause",cause="No GC",gc="G1 Concurrent GC"} 1.165
+# HELP jvm_gc_concurrent_phase_time_seconds_max Time spent in concurrent phase
+# TYPE jvm_gc_concurrent_phase_time_seconds_max gauge
+jvm_gc_concurrent_phase_time_seconds_max{action="end of concurrent GC pause",cause="No GC",gc="G1 Concurrent GC"} 0.0
+# HELP jvm_gc_live_data_size_bytes Size of long-lived heap memory pool after reclamation
+# TYPE jvm_gc_live_data_size_bytes gauge
+jvm_gc_live_data_size_bytes 9.944152E7
+# HELP jvm_gc_max_data_size_bytes Max size of long-lived heap memory pool
+# TYPE jvm_gc_max_data_size_bytes gauge
+jvm_gc_max_data_size_bytes 8.233418752E9
+# HELP jvm_gc_memory_allocated_bytes_total Incremented for an increase in the size of the (young) heap memory pool after one GC to before the next
+# TYPE jvm_gc_memory_allocated_bytes_total counter
+jvm_gc_memory_allocated_bytes_total 2.1997027308E11
+# HELP jvm_gc_memory_promoted_bytes_total Count of positive increases in the size of the old generation memory pool before GC to after GC
+# TYPE jvm_gc_memory_promoted_bytes_total counter
+jvm_gc_memory_promoted_bytes_total 1.48663064E8
+# HELP jvm_gc_overhead An approximation of the percent of CPU time used by GC activities over the last lookback period or since monitoring began, whichever is shorter, in the range [0..1]
+# TYPE jvm_gc_overhead gauge
+jvm_gc_overhead 0.0012966666666666667
+# HELP jvm_gc_pause_seconds Time spent in GC pause
+# TYPE jvm_gc_pause_seconds summary
+jvm_gc_pause_seconds_count{action="end of minor GC",cause="CodeCache GC Threshold",gc="G1 Young Generation"} 2
+jvm_gc_pause_seconds_sum{action="end of minor GC",cause="CodeCache GC Threshold",gc="G1 Young Generation"} 0.007
+jvm_gc_pause_seconds_count{action="end of minor GC",cause="G1 Evacuation Pause",gc="G1 Young Generation"} 1521
+jvm_gc_pause_seconds_sum{action="end of minor GC",cause="G1 Evacuation Pause",gc="G1 Young Generation"} 7.269
+jvm_gc_pause_seconds_count{action="end of minor GC",cause="Metadata GC Threshold",gc="G1 Young Generation"} 1
+jvm_gc_pause_seconds_sum{action="end of minor GC",cause="Metadata GC Threshold",gc="G1 Young Generation"} 0.009
+# HELP jvm_gc_pause_seconds_max Time spent in GC pause
+# TYPE jvm_gc_pause_seconds_max gauge
+jvm_gc_pause_seconds_max{action="end of minor GC",cause="CodeCache GC Threshold",gc="G1 Young Generation"} 0.0
+jvm_gc_pause_seconds_max{action="end of minor GC",cause="G1 Evacuation Pause",gc="G1 Young Generation"} 0.005
+jvm_gc_pause_seconds_max{action="end of minor GC",cause="Metadata GC Threshold",gc="G1 Young Generation"} 0.0
+# HELP jvm_memory_committed_bytes The amount of memory in bytes that is committed for the Java virtual machine to use
+# TYPE jvm_memory_committed_bytes gauge
+jvm_memory_committed_bytes{area="heap",id="G1 Eden Space"} 1.80355072E8
+jvm_memory_committed_bytes{area="heap",id="G1 Old Gen"} 1.048576E8
+jvm_memory_committed_bytes{area="heap",id="G1 Survivor Space"} 4194304.0
+jvm_memory_committed_bytes{area="nonheap",id="CodeCache"} 2.4379392E7
+jvm_memory_committed_bytes{area="nonheap",id="Compressed Class Space"} 1.3828096E7
+jvm_memory_committed_bytes{area="nonheap",id="Metaspace"} 9.6862208E7
+# HELP jvm_memory_max_bytes The maximum amount of memory in bytes that can be used for memory management
+# TYPE jvm_memory_max_bytes gauge
+jvm_memory_max_bytes{area="heap",id="G1 Eden Space"} -1.0
+jvm_memory_max_bytes{area="heap",id="G1 Old Gen"} 8.233418752E9
+jvm_memory_max_bytes{area="heap",id="G1 Survivor Space"} -1.0
+jvm_memory_max_bytes{area="nonheap",id="CodeCache"} 5.0331648E7
+jvm_memory_max_bytes{area="nonheap",id="Compressed Class Space"} 1.073741824E9
+jvm_memory_max_bytes{area="nonheap",id="Metaspace"} -1.0
+# HELP jvm_memory_usage_after_gc The percentage of long-lived heap pool used after the last GC event, in the range [0..1]
+# TYPE jvm_memory_usage_after_gc gauge
+jvm_memory_usage_after_gc{area="heap",pool="long-lived"} 0.012167635707301384
+# HELP jvm_memory_used_bytes The amount of used memory
+# TYPE jvm_memory_used_bytes gauge
+jvm_memory_used_bytes{area="heap",id="G1 Eden Space"} 1.50994944E8
+jvm_memory_used_bytes{area="heap",id="G1 Old Gen"} 1.0018124E8
+jvm_memory_used_bytes{area="heap",id="G1 Survivor Space"} 2943360.0
+jvm_memory_used_bytes{area="nonheap",id="CodeCache"} 1.7802496E7
+jvm_memory_used_bytes{area="nonheap",id="Compressed Class Space"} 1.3170304E7
+jvm_memory_used_bytes{area="nonheap",id="Metaspace"} 9.5377168E7
+# HELP jvm_threads_daemon_threads The current number of live daemon threads
+# TYPE jvm_threads_daemon_threads gauge
+jvm_threads_daemon_threads 90.0
+# HELP jvm_threads_live_threads The current number of live threads including both daemon and non-daemon threads
+# TYPE jvm_threads_live_threads gauge
+jvm_threads_live_threads 95.0
+# HELP jvm_threads_peak_threads The peak live thread count since the Java virtual machine started or peak was reset
+# TYPE jvm_threads_peak_threads gauge
+jvm_threads_peak_threads 233.0
+# HELP jvm_threads_started_threads_total The total number of application threads started in the JVM
+# TYPE jvm_threads_started_threads_total counter
+jvm_threads_started_threads_total 1817.0
+# HELP jvm_threads_states_threads The current number of threads
+# TYPE jvm_threads_states_threads gauge
+jvm_threads_states_threads{state="blocked"} 0.0
+jvm_threads_states_threads{state="new"} 0.0
+jvm_threads_states_threads{state="runnable"} 11.0
+jvm_threads_states_threads{state="terminated"} 0.0
+jvm_threads_states_threads{state="timed-waiting"} 81.0
+jvm_threads_states_threads{state="waiting"} 3.0
+# HELP lettuce_command_completion_seconds Latency between command send and command completion (complete response received
+# TYPE lettuce_command_completion_seconds summary
+lettuce_command_completion_seconds_count{command="CLIENT",local="local:any",remote="redis/172.22.0.2:6379"} 4
+lettuce_command_completion_seconds_sum{command="CLIENT",local="local:any",remote="redis/172.22.0.2:6379"} 0.003415302
+lettuce_command_completion_seconds_count{command="EVALSHA",local="local:any",remote="redis/172.22.0.2:6379"} 2345703
+lettuce_command_completion_seconds_sum{command="EVALSHA",local="local:any",remote="redis/172.22.0.2:6379"} 961.941268963
+lettuce_command_completion_seconds_count{command="GET",local="local:any",remote="redis/172.22.0.2:6379"} 1502946
+lettuce_command_completion_seconds_sum{command="GET",local="local:any",remote="redis/172.22.0.2:6379"} 639.652681913
+lettuce_command_completion_seconds_count{command="HELLO",local="local:any",remote="redis/172.22.0.2:6379"} 2
+lettuce_command_completion_seconds_sum{command="HELLO",local="local:any",remote="redis/172.22.0.2:6379"} 0.008675432
+lettuce_command_completion_seconds_count{command="INFO",local="local:any",remote="redis/172.22.0.2:6379"} 255
+lettuce_command_completion_seconds_sum{command="INFO",local="local:any",remote="redis/172.22.0.2:6379"} 0.087367379
+lettuce_command_completion_seconds_count{command="SET",local="local:any",remote="redis/172.22.0.2:6379"} 47
+lettuce_command_completion_seconds_sum{command="SET",local="local:any",remote="redis/172.22.0.2:6379"} 0.010649118
+# HELP lettuce_command_completion_seconds_max Latency between command send and command completion (complete response received
+# TYPE lettuce_command_completion_seconds_max gauge
+lettuce_command_completion_seconds_max{command="CLIENT",local="local:any",remote="redis/172.22.0.2:6379"} 0.0
+lettuce_command_completion_seconds_max{command="EVALSHA",local="local:any",remote="redis/172.22.0.2:6379"} 0.03275257
+lettuce_command_completion_seconds_max{command="GET",local="local:any",remote="redis/172.22.0.2:6379"} 0.009202429
+lettuce_command_completion_seconds_max{command="HELLO",local="local:any",remote="redis/172.22.0.2:6379"} 0.0
+lettuce_command_completion_seconds_max{command="INFO",local="local:any",remote="redis/172.22.0.2:6379"} 4.19858E-4
+lettuce_command_completion_seconds_max{command="SET",local="local:any",remote="redis/172.22.0.2:6379"} 2.40471E-4
+# HELP lettuce_command_firstresponse_seconds Latency between command send and first response (first response received)
+# TYPE lettuce_command_firstresponse_seconds summary
+lettuce_command_firstresponse_seconds_count{command="CLIENT",local="local:any",remote="redis/172.22.0.2:6379"} 4
+lettuce_command_firstresponse_seconds_sum{command="CLIENT",local="local:any",remote="redis/172.22.0.2:6379"} 0.003276788
+lettuce_command_firstresponse_seconds_count{command="EVALSHA",local="local:any",remote="redis/172.22.0.2:6379"} 2345703
+lettuce_command_firstresponse_seconds_sum{command="EVALSHA",local="local:any",remote="redis/172.22.0.2:6379"} 954.032446246
+lettuce_command_firstresponse_seconds_count{command="GET",local="local:any",remote="redis/172.22.0.2:6379"} 1502946
+lettuce_command_firstresponse_seconds_sum{command="GET",local="local:any",remote="redis/172.22.0.2:6379"} 626.540696456
+lettuce_command_firstresponse_seconds_count{command="HELLO",local="local:any",remote="redis/172.22.0.2:6379"} 2
+lettuce_command_firstresponse_seconds_sum{command="HELLO",local="local:any",remote="redis/172.22.0.2:6379"} 0.00442265
+lettuce_command_firstresponse_seconds_count{command="INFO",local="local:any",remote="redis/172.22.0.2:6379"} 255
+lettuce_command_firstresponse_seconds_sum{command="INFO",local="local:any",remote="redis/172.22.0.2:6379"} 0.062715365
+lettuce_command_firstresponse_seconds_count{command="SET",local="local:any",remote="redis/172.22.0.2:6379"} 47
+lettuce_command_firstresponse_seconds_sum{command="SET",local="local:any",remote="redis/172.22.0.2:6379"} 0.009867162
+# HELP lettuce_command_firstresponse_seconds_max Latency between command send and first response (first response received)
+# TYPE lettuce_command_firstresponse_seconds_max gauge
+lettuce_command_firstresponse_seconds_max{command="CLIENT",local="local:any",remote="redis/172.22.0.2:6379"} 0.0
+lettuce_command_firstresponse_seconds_max{command="EVALSHA",local="local:any",remote="redis/172.22.0.2:6379"} 0.03274205
+lettuce_command_firstresponse_seconds_max{command="GET",local="local:any",remote="redis/172.22.0.2:6379"} 0.00919737
+lettuce_command_firstresponse_seconds_max{command="HELLO",local="local:any",remote="redis/172.22.0.2:6379"} 0.0
+lettuce_command_firstresponse_seconds_max{command="INFO",local="local:any",remote="redis/172.22.0.2:6379"} 3.86145E-4
+lettuce_command_firstresponse_seconds_max{command="SET",local="local:any",remote="redis/172.22.0.2:6379"} 2.18771E-4
+# HELP logback_events_total Number of log events that were enabled by the effective log level
+# TYPE logback_events_total counter
+logback_events_total{level="debug"} 0.0
+logback_events_total{level="error"} 0.0
+logback_events_total{level="info"} 441898.0
+logback_events_total{level="trace"} 0.0
+logback_events_total{level="warn"} 0.0
+# HELP process_cpu_time_ns_total The "cpu time" used by the Java Virtual Machine process
+# TYPE process_cpu_time_ns_total counter
+process_cpu_time_ns_total 4.42834E12
+# HELP process_cpu_usage The "recent cpu usage" for the Java Virtual Machine process
+# TYPE process_cpu_usage gauge
+process_cpu_usage 0.042490118577075096
+# HELP process_files_max_files The maximum file descriptor count
+# TYPE process_files_max_files gauge
+process_files_max_files 524288.0
+# HELP process_files_open_files The open file descriptor count
+# TYPE process_files_open_files gauge
+process_files_open_files 461.0
+# HELP process_start_time_seconds Start time of the process since unix epoch.
+# TYPE process_start_time_seconds gauge
+process_start_time_seconds 1.796721992102E9
+# HELP process_uptime_seconds The uptime of the Java virtual machine
+# TYPE process_uptime_seconds gauge
+process_uptime_seconds 4171.652
+# HELP spring_kafka_template_seconds KafkaTemplate Timer
+# TYPE spring_kafka_template_seconds summary
+spring_kafka_template_seconds_count{exception="none",name="kafkaTemplate",result="success"} 0
+spring_kafka_template_seconds_sum{exception="none",name="kafkaTemplate",result="success"} 0.0
+# HELP spring_kafka_template_seconds_max KafkaTemplate Timer
+# TYPE spring_kafka_template_seconds_max gauge
+spring_kafka_template_seconds_max{exception="none",name="kafkaTemplate",result="success"} 0.0
+# HELP spring_security_authorizations_active_seconds  
+# TYPE spring_security_authorizations_active_seconds summary
+spring_security_authorizations_active_seconds_count{spring_security_authentication_type="n/a",spring_security_authorization_decision="unknown",spring_security_object="request"} 0
+spring_security_authorizations_active_seconds_sum{spring_security_authentication_type="n/a",spring_security_authorization_decision="unknown",spring_security_object="request"} 0.0
+# HELP spring_security_authorizations_active_seconds_max  
+# TYPE spring_security_authorizations_active_seconds_max gauge
+spring_security_authorizations_active_seconds_max{spring_security_authentication_type="n/a",spring_security_authorization_decision="unknown",spring_security_object="request"} 0.0
+# HELP spring_security_authorizations_seconds  
+# TYPE spring_security_authorizations_seconds summary
+spring_security_authorizations_seconds_count{error="none",spring_security_authentication_type="n/a",spring_security_authorization_decision="true",spring_security_object="request"} 1175489
+spring_security_authorizations_seconds_sum{error="none",spring_security_authentication_type="n/a",spring_security_authorization_decision="true",spring_security_object="request"} 56.264316554
+# HELP spring_security_authorizations_seconds_max  
+# TYPE spring_security_authorizations_seconds_max gauge
+spring_security_authorizations_seconds_max{error="none",spring_security_authentication_type="n/a",spring_security_authorization_decision="true",spring_security_object="request"} 7.29419E-4
+# HELP spring_security_filterchains_ApiKeyAuthenticationFilter_after_total  
+# TYPE spring_security_filterchains_ApiKeyAuthenticationFilter_after_total counter
+spring_security_filterchains_ApiKeyAuthenticationFilter_after_total{spring_security_filterchain_position="0",spring_security_filterchain_size="0",spring_security_reached_filter_name="none",spring_security_reached_filter_section="after"} 1175487.0
+# HELP spring_security_filterchains_ApiKeyAuthenticationFilter_before_total  
+# TYPE spring_security_filterchains_ApiKeyAuthenticationFilter_before_total counter
+spring_security_filterchains_ApiKeyAuthenticationFilter_before_total{spring_security_filterchain_position="0",spring_security_filterchain_size="0",spring_security_reached_filter_name="none",spring_security_reached_filter_section="before"} 1175489.0
+# HELP spring_security_filterchains_ForcedPasswordChangeFilter_after_total  
+# TYPE spring_security_filterchains_ForcedPasswordChangeFilter_after_total counter
+spring_security_filterchains_ForcedPasswordChangeFilter_after_total{spring_security_filterchain_position="0",spring_security_filterchain_size="0",spring_security_reached_filter_name="none",spring_security_reached_filter_section="after"} 1175487.0
+# HELP spring_security_filterchains_ForcedPasswordChangeFilter_before_total  
+# TYPE spring_security_filterchains_ForcedPasswordChangeFilter_before_total counter
+spring_security_filterchains_ForcedPasswordChangeFilter_before_total{spring_security_filterchain_position="0",spring_security_filterchain_size="0",spring_security_reached_filter_name="none",spring_security_reached_filter_section="before"} 1175489.0
+# HELP spring_security_filterchains_JwtAuthenticationFilter_after_total  
+# TYPE spring_security_filterchains_JwtAuthenticationFilter_after_total counter
+spring_security_filterchains_JwtAuthenticationFilter_after_total{spring_security_filterchain_position="0",spring_security_filterchain_size="0",spring_security_reached_filter_name="none",spring_security_reached_filter_section="after"} 1175487.0
+# HELP spring_security_filterchains_JwtAuthenticationFilter_before_total  
+# TYPE spring_security_filterchains_JwtAuthenticationFilter_before_total counter
+spring_security_filterchains_JwtAuthenticationFilter_before_total{spring_security_filterchain_position="0",spring_security_filterchain_size="0",spring_security_reached_filter_name="none",spring_security_reached_filter_section="before"} 1175489.0
+# HELP spring_security_filterchains_access_exceptions_after_total  
+# TYPE spring_security_filterchains_access_exceptions_after_total counter
+spring_security_filterchains_access_exceptions_after_total{spring_security_filterchain_position="0",spring_security_filterchain_size="0",spring_security_reached_filter_name="none",spring_security_reached_filter_section="after"} 1175487.0
+# HELP spring_security_filterchains_access_exceptions_before_total  
+# TYPE spring_security_filterchains_access_exceptions_before_total counter
+spring_security_filterchains_access_exceptions_before_total{spring_security_filterchain_position="0",spring_security_filterchain_size="0",spring_security_reached_filter_name="none",spring_security_reached_filter_section="before"} 1175489.0
+# HELP spring_security_filterchains_active_seconds  
+# TYPE spring_security_filterchains_active_seconds summary
+spring_security_filterchains_active_seconds_count{spring_security_filterchain_position="0",spring_security_filterchain_size="0",spring_security_reached_filter_name="none",spring_security_reached_filter_section="after"} 0
+spring_security_filterchains_active_seconds_sum{spring_security_filterchain_position="0",spring_security_filterchain_size="0",spring_security_reached_filter_name="none",spring_security_reached_filter_section="after"} 0.0
+spring_security_filterchains_active_seconds_count{spring_security_filterchain_position="0",spring_security_filterchain_size="0",spring_security_reached_filter_name="none",spring_security_reached_filter_section="before"} 0
+spring_security_filterchains_active_seconds_sum{spring_security_filterchain_position="0",spring_security_filterchain_size="0",spring_security_reached_filter_name="none",spring_security_reached_filter_section="before"} 0.0
+# HELP spring_security_filterchains_active_seconds_max  
+# TYPE spring_security_filterchains_active_seconds_max gauge
+spring_security_filterchains_active_seconds_max{spring_security_filterchain_position="0",spring_security_filterchain_size="0",spring_security_reached_filter_name="none",spring_security_reached_filter_section="after"} 0.0
+spring_security_filterchains_active_seconds_max{spring_security_filterchain_position="0",spring_security_filterchain_size="0",spring_security_reached_filter_name="none",spring_security_reached_filter_section="before"} 0.0
+# HELP spring_security_filterchains_authentication_anonymous_after_total  
+# TYPE spring_security_filterchains_authentication_anonymous_after_total counter
+spring_security_filterchains_authentication_anonymous_after_total{spring_security_filterchain_position="0",spring_security_filterchain_size="0",spring_security_reached_filter_name="none",spring_security_reached_filter_section="after"} 1175487.0
+# HELP spring_security_filterchains_authentication_anonymous_before_total  
+# TYPE spring_security_filterchains_authentication_anonymous_before_total counter
+spring_security_filterchains_authentication_anonymous_before_total{spring_security_filterchain_position="0",spring_security_filterchain_size="0",spring_security_reached_filter_name="none",spring_security_reached_filter_section="before"} 1175489.0
+# HELP spring_security_filterchains_authorization_after_total  
+# TYPE spring_security_filterchains_authorization_after_total counter
+spring_security_filterchains_authorization_after_total{spring_security_filterchain_position="0",spring_security_filterchain_size="0",spring_security_reached_filter_name="none",spring_security_reached_filter_section="after"} 1175487.0
+# HELP spring_security_filterchains_authorization_before_total  
+# TYPE spring_security_filterchains_authorization_before_total counter
+spring_security_filterchains_authorization_before_total{spring_security_filterchain_position="0",spring_security_filterchain_size="0",spring_security_reached_filter_name="none",spring_security_reached_filter_section="before"} 1175489.0
+# HELP spring_security_filterchains_context_async_after_total  
+# TYPE spring_security_filterchains_context_async_after_total counter
+spring_security_filterchains_context_async_after_total{spring_security_filterchain_position="0",spring_security_filterchain_size="0",spring_security_reached_filter_name="none",spring_security_reached_filter_section="after"} 1175487.0
+# HELP spring_security_filterchains_context_async_before_total  
+# TYPE spring_security_filterchains_context_async_before_total counter
+spring_security_filterchains_context_async_before_total{spring_security_filterchain_position="0",spring_security_filterchain_size="0",spring_security_reached_filter_name="none",spring_security_reached_filter_section="before"} 1175489.0
+# HELP spring_security_filterchains_context_holder_after_total  
+# TYPE spring_security_filterchains_context_holder_after_total counter
+spring_security_filterchains_context_holder_after_total{spring_security_filterchain_position="0",spring_security_filterchain_size="0",spring_security_reached_filter_name="none",spring_security_reached_filter_section="after"} 1175487.0
+# HELP spring_security_filterchains_context_holder_before_total  
+# TYPE spring_security_filterchains_context_holder_before_total counter
+spring_security_filterchains_context_holder_before_total{spring_security_filterchain_position="0",spring_security_filterchain_size="0",spring_security_reached_filter_name="none",spring_security_reached_filter_section="before"} 1175489.0
+# HELP spring_security_filterchains_context_servlet_after_total  
+# TYPE spring_security_filterchains_context_servlet_after_total counter
+spring_security_filterchains_context_servlet_after_total{spring_security_filterchain_position="0",spring_security_filterchain_size="0",spring_security_reached_filter_name="none",spring_security_reached_filter_section="after"} 1175487.0
+# HELP spring_security_filterchains_context_servlet_before_total  
+# TYPE spring_security_filterchains_context_servlet_before_total counter
+spring_security_filterchains_context_servlet_before_total{spring_security_filterchain_position="0",spring_security_filterchain_size="0",spring_security_reached_filter_name="none",spring_security_reached_filter_section="before"} 1175489.0
+# HELP spring_security_filterchains_cors_after_total  
+# TYPE spring_security_filterchains_cors_after_total counter
+spring_security_filterchains_cors_after_total{spring_security_filterchain_position="0",spring_security_filterchain_size="0",spring_security_reached_filter_name="none",spring_security_reached_filter_section="after"} 1175487.0
+# HELP spring_security_filterchains_cors_before_total  
+# TYPE spring_security_filterchains_cors_before_total counter
+spring_security_filterchains_cors_before_total{spring_security_filterchain_position="0",spring_security_filterchain_size="0",spring_security_reached_filter_name="none",spring_security_reached_filter_section="before"} 1175489.0
+# HELP spring_security_filterchains_header_after_total  
+# TYPE spring_security_filterchains_header_after_total counter
+spring_security_filterchains_header_after_total{spring_security_filterchain_position="0",spring_security_filterchain_size="0",spring_security_reached_filter_name="none",spring_security_reached_filter_section="after"} 1175487.0
+# HELP spring_security_filterchains_header_before_total  
+# TYPE spring_security_filterchains_header_before_total counter
+spring_security_filterchains_header_before_total{spring_security_filterchain_position="0",spring_security_filterchain_size="0",spring_security_reached_filter_name="none",spring_security_reached_filter_section="before"} 1175489.0
+# HELP spring_security_filterchains_requestcache_after_total  
+# TYPE spring_security_filterchains_requestcache_after_total counter
+spring_security_filterchains_requestcache_after_total{spring_security_filterchain_position="0",spring_security_filterchain_size="0",spring_security_reached_filter_name="none",spring_security_reached_filter_section="after"} 1175487.0
+# HELP spring_security_filterchains_requestcache_before_total  
+# TYPE spring_security_filterchains_requestcache_before_total counter
+spring_security_filterchains_requestcache_before_total{spring_security_filterchain_position="0",spring_security_filterchain_size="0",spring_security_reached_filter_name="none",spring_security_reached_filter_section="before"} 1175489.0
+# HELP spring_security_filterchains_seconds  
+# TYPE spring_security_filterchains_seconds summary
+spring_security_filterchains_seconds_count{error="none",spring_security_filterchain_position="13",spring_security_filterchain_size="13",spring_security_reached_filter_name="AuthorizationFilter",spring_security_reached_filter_section="before"} 1175489
+spring_security_filterchains_seconds_sum{error="none",spring_security_filterchain_position="13",spring_security_filterchain_size="13",spring_security_reached_filter_name="AuthorizationFilter",spring_security_reached_filter_section="before"} 17616.013639174
+spring_security_filterchains_seconds_count{error="none",spring_security_filterchain_position="13",spring_security_filterchain_size="13",spring_security_reached_filter_name="DisableEncodeUrlFilter",spring_security_reached_filter_section="after"} 1175487
+spring_security_filterchains_seconds_sum{error="none",spring_security_filterchain_position="13",spring_security_filterchain_size="13",spring_security_reached_filter_name="DisableEncodeUrlFilter",spring_security_reached_filter_section="after"} 144.156706876
+# HELP spring_security_filterchains_seconds_max  
+# TYPE spring_security_filterchains_seconds_max gauge
+spring_security_filterchains_seconds_max{error="none",spring_security_filterchain_position="13",spring_security_filterchain_size="13",spring_security_reached_filter_name="AuthorizationFilter",spring_security_reached_filter_section="before"} 0.469308205
+spring_security_filterchains_seconds_max{error="none",spring_security_filterchain_position="13",spring_security_filterchain_size="13",spring_security_reached_filter_name="DisableEncodeUrlFilter",spring_security_reached_filter_section="after"} 0.003069493
+# HELP spring_security_filterchains_session_urlencoding_after_total  
+# TYPE spring_security_filterchains_session_urlencoding_after_total counter
+spring_security_filterchains_session_urlencoding_after_total{spring_security_filterchain_position="0",spring_security_filterchain_size="0",spring_security_reached_filter_name="none",spring_security_reached_filter_section="after"} 1175487.0
+# HELP spring_security_filterchains_session_urlencoding_before_total  
+# TYPE spring_security_filterchains_session_urlencoding_before_total counter
+spring_security_filterchains_session_urlencoding_before_total{spring_security_filterchain_position="0",spring_security_filterchain_size="0",spring_security_reached_filter_name="none",spring_security_reached_filter_section="before"} 1175489.0
+# HELP spring_security_http_secured_requests_active_seconds  
+# TYPE spring_security_http_secured_requests_active_seconds summary
+spring_security_http_secured_requests_active_seconds_count 2
+spring_security_http_secured_requests_active_seconds_sum 0.012775471
+# HELP spring_security_http_secured_requests_active_seconds_max  
+# TYPE spring_security_http_secured_requests_active_seconds_max gauge
+spring_security_http_secured_requests_active_seconds_max 0.009173805
+# HELP spring_security_http_secured_requests_seconds  
+# TYPE spring_security_http_secured_requests_seconds summary
+spring_security_http_secured_requests_seconds_count{error="none"} 1175487
+spring_security_http_secured_requests_seconds_sum{error="none"} 215290.575529266
+# HELP spring_security_http_secured_requests_seconds_max  
+# TYPE spring_security_http_secured_requests_seconds_max gauge
+spring_security_http_secured_requests_seconds_max{error="none"} 0.610419364
+# HELP system_cpu_count The number of processors available to the Java virtual machine
+# TYPE system_cpu_count gauge
+system_cpu_count 12.0
+# HELP system_cpu_usage The "recent cpu usage" of the system the application is running in
+# TYPE system_cpu_usage gauge
+system_cpu_usage 0.28292380050699745
+# HELP system_load_average_1m The sum of the number of runnable entities queued to available processors and the number of runnable entities running on the available processors averaged over a period of time
+# TYPE system_load_average_1m gauge
+system_load_average_1m 4.3427734375
+# HELP tasks_scheduled_execution_active_seconds  
+# TYPE tasks_scheduled_execution_active_seconds summary
+tasks_scheduled_execution_active_seconds_count{code_function="sample",code_namespace="com.ekyc.api.observability.SessionActivitySampler",exception="none",outcome="UNKNOWN"} 0
+tasks_scheduled_execution_active_seconds_sum{code_function="sample",code_namespace="com.ekyc.api.observability.SessionActivitySampler",exception="none",outcome="UNKNOWN"} 0.0
+tasks_scheduled_execution_active_seconds_count{code_function="sweep",code_namespace="com.ekyc.api.session.terminal.SessionAbandonmentSweep",exception="none",outcome="UNKNOWN"} 0
+tasks_scheduled_execution_active_seconds_sum{code_function="sweep",code_namespace="com.ekyc.api.session.terminal.SessionAbandonmentSweep",exception="none",outcome="UNKNOWN"} 0.0
+# HELP tasks_scheduled_execution_active_seconds_max  
+# TYPE tasks_scheduled_execution_active_seconds_max gauge
+tasks_scheduled_execution_active_seconds_max{code_function="sample",code_namespace="com.ekyc.api.observability.SessionActivitySampler",exception="none",outcome="UNKNOWN"} 0.0
+tasks_scheduled_execution_active_seconds_max{code_function="sweep",code_namespace="com.ekyc.api.session.terminal.SessionAbandonmentSweep",exception="none",outcome="UNKNOWN"} 0.0
+# HELP tasks_scheduled_execution_seconds  
+# TYPE tasks_scheduled_execution_seconds summary
+tasks_scheduled_execution_seconds_count{code_function="sample",code_namespace="com.ekyc.api.observability.SessionActivitySampler",error="none",exception="none",outcome="SUCCESS"} 70
+tasks_scheduled_execution_seconds_sum{code_function="sample",code_namespace="com.ekyc.api.observability.SessionActivitySampler",error="none",exception="none",outcome="SUCCESS"} 14.546887763
+tasks_scheduled_execution_seconds_count{code_function="sweep",code_namespace="com.ekyc.api.session.terminal.SessionAbandonmentSweep",error="none",exception="none",outcome="SUCCESS"} 70
+tasks_scheduled_execution_seconds_sum{code_function="sweep",code_namespace="com.ekyc.api.session.terminal.SessionAbandonmentSweep",error="none",exception="none",outcome="SUCCESS"} 1.611612567
+# HELP tasks_scheduled_execution_seconds_max  
+# TYPE tasks_scheduled_execution_seconds_max gauge
+tasks_scheduled_execution_seconds_max{code_function="sample",code_namespace="com.ekyc.api.observability.SessionActivitySampler",error="none",exception="none",outcome="SUCCESS"} 0.062049128
+tasks_scheduled_execution_seconds_max{code_function="sweep",code_namespace="com.ekyc.api.session.terminal.SessionAbandonmentSweep",error="none",exception="none",outcome="SUCCESS"} 9.953E-4
+# HELP tomcat_sessions_active_current_sessions  
+# TYPE tomcat_sessions_active_current_sessions gauge
+tomcat_sessions_active_current_sessions 0.0
+# HELP tomcat_sessions_active_max_sessions  
+# TYPE tomcat_sessions_active_max_sessions gauge
+tomcat_sessions_active_max_sessions 0.0
+# HELP tomcat_sessions_alive_max_seconds  
+# TYPE tomcat_sessions_alive_max_seconds gauge
+tomcat_sessions_alive_max_seconds 0.0
+# HELP tomcat_sessions_created_sessions_total  
+# TYPE tomcat_sessions_created_sessions_total counter
+tomcat_sessions_created_sessions_total 0.0
+# HELP tomcat_sessions_expired_sessions_total  
+# TYPE tomcat_sessions_expired_sessions_total counter
+tomcat_sessions_expired_sessions_total 0.0
+# HELP tomcat_sessions_rejected_sessions_total  
+# TYPE tomcat_sessions_rejected_sessions_total counter
+tomcat_sessions_rejected_sessions_total 0.0
