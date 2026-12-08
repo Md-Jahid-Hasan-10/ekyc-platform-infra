@@ -183,49 +183,71 @@ worker's target had been DOWN for the life of the stack, and it is now UP.
 **But "UP" is not "has data".** With the JMX exporter attached, the worker serves
 **44 metric families in total** — **36 JVM/process** (`jvm_memory_*`, `jvm_gc_*`,
 `jvm_threads_*`, `process_*`) and **8 of the exporter's own** — with
-`jmx_scrape_cached_beans = 0`. **The worker exports no platform metrics**, because
-`ekyc-worker/pom.xml` lacks `micrometer-registry-jmx` and Kafka's `metrics.reporters` is
-empty (F-3).
+`jmx_scrape_cached_beans = 0`. **On 08 Dec 2026 that was the whole story: the worker
+exported no platform metrics at all.**
+
+**As of 09 Dec 2026 the worker serves a SECOND endpoint — 9405 — with the platform's own
+`ekyc_*` meters**, because the JMX route cannot carry them: Micrometer's JMX registry
+folds a tagged meter's tags into the MBean **name**, and the exporter cannot turn text in
+a name back into a **label** (F-2/F-3).
 
 **So, concretely:**
 
 | Panel family | Status | Why |
 |---|---|---|
 | `jvm_*`, `process_*` | ✅ **Has data** | The JMX exporter serves JVM MBeans. |
-| `ekyc_*` (the worker's Micrometer gauges) | 🔴 **Empty** | `micrometer-registry-jmx` is not a dependency. |
-| `ekyc_dlt_messages_total`, `ekyc_dlt_depth` | 🔴 **Empty** | Same, plus Kafka's JMX reporter is not enabled. |
-| `ekyc_audit_chain_verified` | 🔴 **Empty** | Same — *and* the gauge would read `1` even if it were exported, because nothing verifies it (F-4). |
-| The api's `http_server_requests_*` | 🟡 **Partial** | `_count`, `_sum`, `_max` only — **no `_bucket`**, so no percentile can be computed (F-7). |
+| `ekyc_*` (the worker's Micrometer gauges) | ✅ **Has data** | The worker serves its Micrometer **Prometheus** registry over HTTP on **9405** — the JMX route cannot carry them, because Micrometer's JMX registry folds a tagged meter's tags into the MBean **name** (F-2/F-3). |
+| `ekyc_dlt_messages_total`, `ekyc_dlt_depth` | ✅ **Has data** | The worker now serves its Prometheus registry on **9405** — **1** and **18** series respectively (F-2/F-3). |
+| `ekyc_audit_chain_verified` | ✅ **Has data** | **1 series**, and the gauge **starts at 0** now — and a job verifies it every five minutes (F-4). |
+| The api's `http_server_requests_*` | ✅ **Has data** | **`_bucket` exists** — **138 bucket series** — so a percentile can be computed (F-7). |
 | Postgres `pg_*` | ✅ **Has data** | Scraped directly. |
 
-**The operational consequence:** `ekyc-the-worker` and `ekyc-the-audit-chain` are **two
-dashboards that will show "no data"**, and the platform's own alerts for the DLT and the
-audit chain **watch metrics that do not exist**. **Seven of the eleven alert rules
-therefore cannot fire** — four because the worker exports nothing (F-2/F-3), and three
-more for reasons that have nothing to do with the worker (F-7) — and an eighth,
-`ApiErrorRateHigh`, is merely **dormant** (alive, but with nothing to fire on). Until those are fixed,
-**the dashboards are not the detection mechanism** — §1.1's manual checks are.
+**The operational consequence, as of 09 Dec 2026:** the worker's own metrics now arrive,
+the API's histogram buckets now exist, and **all eleven alerts can fire** (ten have
+their metric present; `ApiErrorRateHigh` is dormant, waiting for a 5xx). **What is left
+is that nobody is watching** — no rule names a paged person, no Alertmanager
+configuration exists, and there is no on-call roster. **Until that is fixed, the
+dashboards are still not the detection mechanism** — §1.1's manual checks are.
+
+**On 08 Dec 2026 this paragraph said something much darker:** *"`ekyc-the-worker` and
+`ekyc-the-audit-chain` are two dashboards that will show 'no data' … seven of the eleven
+alert rules therefore cannot fire."* **That was measured, and it was true, and it is no
+longer true** — the fixes merged and the count was re-measured rather than carried
+forward.
 
 ### 3.3 — The 11 alert rules, and which can fire
 
-**Measured on 08 Dec 2026 by querying every rule's expression against the live
-Prometheus, and reading the API's own `/actuator/prometheus` output directly.**
+**RE-MEASURED 09 DEC 2026**, after `ekyc-worker` PR #34 (`48ef401`) and `ekyc-api`
+@ `59bcde4` were merged. The probe is unchanged — **query the metric each rule READS**,
+not the thresholded comparison — and the result moved a great deal.
 
 | Alert | Severity | Fires today? | Why |
 |---|---|---|---|
-| `KafkaConsumerLagHigh` | warning | 🔴 **No** | `kafka_consumer_topic_records_lag` — **0 series**, the worker never exports it |
-| `KafkaConsumerLagGrowing` | warning | 🔴 **No** | the same metric — **0 series** |
-| `OutboxBacklogGrowing` | critical | 🔴 **No** | `ekyc_outbox_unpublished_rows` — **0 series** |
-| `OutboxOldestEventStuck` | critical | 🔴 **No** | `ekyc_outbox_oldest_unpublished_age_seconds` — **0 series** |
-| `DeadLetterMessagePresent` | critical | 🔴 **No** | `ekyc_dlt_messages_total` — **0 series** |
-| `AuditChainVerificationFailed` | critical | 🔴 **No** | `ekyc_audit_chain_verified` — **0 series**, *and* the gauge would read `1` anyway |
-| `ApiErrorRateHigh` | warning | 🟡 **Dormant** | the rule matches `status=~"5.."`. **The metric exists and the rule is alive on `_count`** — the ratio's *denominator* returns **2 series**; only its *numerator* is empty, because no 5xx traffic has occurred. **One 5xx and it fires.** |
-| `ApiLatencyHigh` | warning | 🔴 **No** | `ekyc:http_latency_p95:rate5m` — **0 series**, because the API publishes **no histogram buckets** (F-7) |
+| `KafkaConsumerLagHigh` | warning | ✅ **Yes** | `kafka_consumer_topic_records_lag` — **1 series**, `topic="audit_event"` (F-8) |
+| `KafkaConsumerLagGrowing` | warning | ✅ **Yes** | the same metric — **1 series** |
+| `OutboxBacklogGrowing` | critical | ✅ **Yes** | `ekyc_outbox_unpublished_rows` — **1 series** |
+| `OutboxOldestEventStuck` | critical | ✅ **Yes** | `ekyc_outbox_oldest_unpublished_age_seconds` — **1 series** |
+| `DeadLetterMessagePresent` | critical | ✅ **Yes** | `ekyc_dlt_messages_total` — **1 series**, `domain="audit.event"` |
+| `AuditChainVerificationFailed` | critical | ✅ **Yes** | `ekyc_audit_chain_verified` — **1 series**, and the gauge **starts at 0** now (F-4) |
+| `ApiErrorRateHigh` | warning | 🟡 **Dormant** | the rule matches `status=~"5.."`. **The metric exists and the rule is alive on `_count`** — the ratio's *denominator* returns **1 series**; only its *numerator* is empty, because no 5xx traffic has occurred. **One 5xx and it fires.** |
+| `ApiLatencyHigh` | warning | ✅ **Yes** | `ekyc:http_latency_p95:rate5m` — **2 series**; the API now publishes **138 histogram bucket series** (F-7) |
 | `PostgresConnectionPoolExhausted` | critical | ✅ **Yes** | `hikaricp_connections_pending` — live |
 | `PostgresConnectionsNearLimit` | warning | ✅ **Yes** | `hikaricp_connections_*` — live |
 | `JvmHeapPressure` | warning | ✅ **Yes** | the api's JVM — live |
 
-**Three fire. Seven can never fire. One is dormant.**
+**Ten fire. None can never fire. One is dormant.**
+
+**🔴 AND THE HEADLINE CHANGED — AND IT CHANGED BECAUSE THE FIXES LANDED, NOT BECAUSE
+SOMETHING WAS RE-WORDED.** On 08 Dec 2026 this table said *"three fire, seven can never
+fire, one is dormant"*, and the consequence was that **nothing on this platform could
+alert on a customer-visible failure**. On 09 Dec 2026, with the worker's metrics and the
+API's histogram buckets merged, **every alert can fire** and the platform can alert on a
+customer-visible failure.
+
+**What remains is a person, not a commit:** none of the eleven rules names a paged
+person, there is **no Alertmanager configuration**, and there is **no on-call roster**.
+**An alert that fires into a file nobody reads is the same as an alert that cannot
+fire.**
 
 > **Correction to an earlier draft of this document, which said "five fire, four
 > cannot".** The earlier claim was **not measured** — it was read off the expressions and
@@ -478,14 +500,16 @@ rather than once across the whole table.
 | Suite | Where | How many | Command |
 |---|---|---|---|
 | API scenarios | `ekyc-api` — `*ScenariosIT` (11 classes) | **70 tests** | `./mvnw test -Dtest='*ScenariosIT' -DfailIfNoTests=false` |
-| Worker integration | `ekyc-worker` — failsafe reports | **283 tests** | `./mvnw verify` |
+| Worker integration | `ekyc-worker` — failsafe reports | **292 tests** | `./mvnw verify` |
 
-**Measured on 08 Dec 2026: 70 API tests and 283 worker tests, 0 failures, 0 errors,
+**Measured on 08 Dec 2026, re-measured 09 Dec 2026: 70 API tests and 292 worker tests, 0 failures, 0 errors,
 0 skipped.**
 
 **🔴 Read the count from the XML, not the `.txt`.** The worker writes two report
 formats, and they do not agree. On 08 Dec 2026 the **`.txt` files totalled 253** while
-the **`.xml` files totalled 283** — a **30-test gap**. The gap is not two failing
+the **`.xml` files totalled 283** — a **30-test gap** *(re-measured 09 Dec 2026: the
+`.xml` files now total **292**, because F-4's new integration class added nine cases;
+the gap itself is unchanged.)* The gap is not two failing
 classes; it is that `OcrCorrectionServiceIT.txt` and `RiskServiceIT.txt` both report
 **`Tests run: 0`**, while their `.xml` counterparts report **13** and **17** with every
 test case present. **A `.txt` that says "Tests run: 0" and shows no failures looks

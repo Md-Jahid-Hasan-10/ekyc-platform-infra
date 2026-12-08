@@ -357,13 +357,19 @@ starts, an alert that fires reaches a **named person**.
 
 **And one more thing, because it is the same kind of promise.** On 08 Dec 2026 every one
 of the eleven alert rules was checked against the live monitoring, and **seven of them
-cannot fire at all today** — four because the worker exports none of its own metrics,
-and the rest for reasons we have now written down and are fixing. **The three that do
-fire are the database connection pool and the JVM heap.** So the honest position is:
-**during the pilot, a customer-visible failure is found by the daily check, not by an
-alert.** That is not what we want the pilot to be, and it is why fixing the alerting is
-on the pre-pilot list rather than after it. **We would rather tell you this now than have
-you discover it at 2am in the first week.**
+could not fire at all** — four because the worker exported none of its own metrics, and
+the rest for reasons we wrote down and fixed. **As of 09 Dec 2026 that has changed: all
+eleven can fire**, ten of them with their metric live and the eleventh — the API's
+error-rate alert — merely dormant, waiting for a server error it has never had to
+measure.
+
+**But the honest position has not changed, and the reason is different.** The alert
+*rules* are now alive; **nobody is watching them.** No rule names a paged person, there
+is no alert routing configured, and there is no on-call rota. **During the pilot, a
+customer-visible failure is still found by the daily check, not by an alert** — not
+because the rules are silent, but because there is nobody on the other end of them.
+**That is what we are committing to fix before the pilot starts, and we would rather tell
+you this now than have you discover it at 2am in the first week.**
 
 ---
 
@@ -427,13 +433,13 @@ and we are working on it, we will tell you it is broken and what the workaround 
 - **There is no automatic failover**, and detection is primarily a daily check rather than
   paging. §1.7. **We are fixing the alerting before the pilot and we are committing to
   that.**
-- **Seven of the eleven alert rules cannot fire today** — measured 08 Dec 2026 against
-  the live monitoring. **During the pilot, a customer-visible failure is found by the
-  daily check, not by an alert.** §1.7.
-- **Of the four that remain, three watch the infrastructure** (the Postgres connection
-  pool, the JVM heap) **and one — the API's error-rate alert — is merely dormant**: it is
-  wired and working, and has never had a server error to fire on. **No alert on this
-  platform watches for a customer-visible failure.** §1.7.
+- **All eleven alert rules can now fire** — re-measured 09 Dec 2026 against the live
+  monitoring, after the fixes landed; on 08 Dec 2026 seven of them could not fire at
+  all. **But nobody is watching them**: no rule names a paged person, there is no alert
+  routing, and there is no on-call rota. **During the pilot, a customer-visible failure
+  is found by the daily check, not by an alert.** §1.7.
+- **The API's error-rate alert is dormant** — wired and working, and it has never had a
+  server error to fire on. §1.7.
 
 **What we commit to before the pilot starts:**
 
@@ -471,9 +477,9 @@ re-checked before it goes out.
 |---|---|---|
 | 🔴 **The SMS status** | §1.4 describes SMS as not live. If it has gone live, §1.4 changes substantially. | Before sending |
 | 🔴 **The webhook delivery status** | §1.6 says delivery is not connected. If F-5 has been fixed, remove it. | Before sending |
-| 🔴 **The audit-chain schedule** | §1.6 promises a scheduled verification. If F-4 is still open, **this is a promise we have not yet made good on** — do not send this document until it is true. | Before sending |
-| 🔴 **The worker's metrics** | §1.10 promises the DLT and outbox are visible. Depends on F-3. | Before sending |
-| 🔴 **The alert count** | §1.7 says **seven of the eleven rules cannot fire**, and commits to fixing the ones that watch customer-visible failures. **Re-run the query; the number is a measurement, not a promise.** | Before sending |
+| ✅ **The audit-chain schedule** | §1.6 promises a scheduled verification. **F-4 is closed** — `ekyc-worker` PR #35, merged as `5afd4ea`; the alert was observed firing against a tampered row and observed clearing. **This promise has been made good on.** | Before sending |
+| ✅ **The worker's metrics** | §1.10 promises the DLT and outbox are visible. **F-3 is closed** — `ekyc-worker` PR #34, merged as `48ef401`; measured live, `ekyc_dlt_depth` has **18 series**. | Before sending |
+| 🔴 **The alert count** | §1.7 says **all eleven rules can now fire**, and commits to naming a person who watches them. **Re-run the query; the number is a measurement, not a promise.** | Before sending |
 | 🔴 **The named on-call person** | §1.7 commits to it. **A commitment in a letter to a customer is not a promise to keep — it is a promise already made.** | Before sending |
 | **The OCR accuracy numbers** | §1.2 says "available on request". If a specific number is quoted, it must come from `OcrAccuracyHarness` and be measured. | If quoted |
 | **The holiday calendar** | §1.5 — needs the bank's, which is why it is in §1.8's table. | With the bank's details |

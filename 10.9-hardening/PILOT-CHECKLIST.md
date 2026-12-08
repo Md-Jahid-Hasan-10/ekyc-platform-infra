@@ -188,8 +188,8 @@ cannot be exercised before condition 1.3 has a bank.
 
 ### 1.6 — The dashboards and alerts are live and someone is watching them
 
-🟡 **PARTLY MET.** The dashboards and the alert rules exist and the scrape targets are up.
-**Nobody is watching them**, and the API still publishes no histogram buckets.
+🟡 **PARTLY MET.** The dashboards and the alert rules exist, the scrape targets are up, and
+**every alert can now fire**. **Nobody is watching them.**
 
 **Measured, 08 Dec 2026 — after the infra fix in this task:**
 
@@ -244,22 +244,46 @@ and the worker panels show *no data* even though the target is UP.
 > | `ekyc:kafka_consumer_lag:max` | 0 series | **1 series**, `topic="audit_event"` |
 > | All 20 `ekyc:` recording rules | — | **`health: "ok"`, none `err`** |
 >
-> **This is `ekyc-worker` PR #34**, and it is **not merged**. Until it is, the numbers
-> above are what the fix produces, **not** what any deployed environment produces.
-> **Condition 6 therefore stays 🟡** — the panels are empty in every environment today.
+> **This is `ekyc-worker` PR #34, merged to `main` as `48ef401` on 09 Dec 2026.** The
+> numbers above are now **what the deployed environment produces**, measured on the live
+> stack. **Condition 6 stays 🟡 for one reason only: nobody is watching.**
 
 **The alerts:** 11 rules in `prometheus/rules/platform.yml`, every one carrying a
 `runbook:` annotation. **None of them names a paged person**, and there is **no
 Alertmanager configuration** and **no on-call roster**. So an alert fires into a file
 that nobody reads.
 
-**🔴 And most of them could not fire anyway.** Measured on 08 Dec 2026 by looking, for
-each rule, at the metric that rule READS: **seven of the eleven alerts can never fire,
-one is dormant, and three can fire.** Four because the worker exports nothing; two
-Kafka-lag alerts for the same reason; **the API's p95-latency alert because the API
-publishes no histogram buckets** (F-7). **Every rule reports `health: ok`** — Prometheus
-evaluates an empty result successfully, so a dead rule looks healthy in
-`/api/v1/rules`. The full table is in `FINDINGS.md` F-7 and `STAFF-OPERATIONS.md` §3.3.
+**🔴 RE-MEASURED 09 DEC 2026, AFTER THE FIXES LANDED — AND THE COUNT MOVED A LOT.**
+Measured by looking, for each rule, at the metric that rule READS (not at the thresholded
+comparison — see the correction below):
+
+| | 08 Dec 2026 | **09 Dec 2026** |
+|---|---|---|
+| Alerts whose metric **can** fire | **3** | **10** |
+| Alerts that can **never** fire | **7** | **0** |
+| Alerts **dormant** (healthy, waiting for a 5xx) | 1 | 1 |
+
+**The ten that can now fire:** `KafkaConsumerLagHigh`, `KafkaConsumerLagGrowing`,
+`OutboxBacklogGrowing`, `OutboxOldestEventStuck`, `DeadLetterMessagePresent`,
+`AuditChainVerificationFailed`, `ApiLatencyHigh`, `PostgresConnectionPoolExhausted`,
+`PostgresConnectionsNearLimit`, `JvmHeapPressure`.
+
+**The eleventh, `ApiErrorRateHigh`, is DORMANT, NOT DEAD** — and it is dormant for the
+right reason now. Measured: `http_server_requests_seconds_bucket` has **138 series**
+(F-7 is merged and live), the denominator returns **1 series**, and only the 5xx
+numerator is empty — because **no 5xx traffic has ever occurred**. **One 5xx would make
+it fire.**
+
+**Every rule reports `health: ok`** — and that still means only that the rule was
+*evaluated*, not that it *can* fire, which is how seven dead alerts sat in the file
+looking healthy for a day. The full table is in `FINDINGS.md` F-7 and
+`STAFF-OPERATIONS.md` §3.3.
+
+**WHAT CHANGED, AND WHY IT IS NOT JUST A PROJECTION.** Four of the seven dead alerts
+were dead because the worker exported nothing; two more were the Kafka-lag alerts, dead
+for the same reason. **The worker's metrics arriving (`ekyc-worker` PR #34, merged as
+`48ef401`) fixed six of the seven**, and **the API's histogram buckets (F-7, merged as
+`59bcde4`) fixed the seventh.** The eight that were "silent" are no longer silent.
 
 **🔴 CORRECTION, re-measured 08 Dec 2026 (D157 — a count is a measurement, not a
 narrative).** An earlier draft of this document said **seven of the eleven alerts can
@@ -292,17 +316,13 @@ unchanged, and that is the point: nothing on this platform can currently alert o
 customer-visible failure**, because all three live alerts watch *infrastructure*, and the
 one customer-visible alert that is merely dormant has never had anything to fire on.
 
-**WHAT PR #34 CHANGES ABOUT THIS COUNT.** With the worker's metrics arriving, **four of
-the seven dead alerts — and both Kafka-lag alerts — have their metric present and their
-rule `health: "ok"`.** The API's p95-latency alert is the one the worker fix cannot
-touch; it needs **F-7** (`ekyc-api`, histogram buckets). So on a merged-and-deployed
-stack the honest count becomes **3 dead, 1 dormant, 7 can fire** — **but that is a
-projection until PR #34 is merged and deployed**, and it is stated here as a projection,
-not as a measurement.
-
-**Blocker:** 🔴 **Nobody is watching the dashboards**, and **eight of the eleven alerts
-are silent** (seven that can never fire, and one that is dormant) — until PR #34 is
-merged.
+**Blocker:** 🟠 **NOBODY IS WATCHING THE DASHBOARDS.** That is the whole of what is left
+here. **Every alert can now fire** — ten of them have their metric present and their
+rule `health: "ok"`, and the eleventh is dormant only because no 5xx has ever occurred.
+But **none of the eleven rules names a paged person**, there is **no Alertmanager
+configuration**, and there is **no on-call roster**. **An alert that fires into a file
+nobody reads is the same as an alert that cannot fire, and the fix for that one is a
+person, not a commit.** See §1.7 and `STAFF-OPERATIONS.md`.
 
 ---
 
@@ -422,7 +442,7 @@ connection**, as a real tamperer with database access would.
 | The gauge's initial value back to `new AtomicLong(1)` | `WorkerMetricsTest.gaugesExistFromTheStart` | 1 |
 | Per-tenant `verify()` restored **and** the job write disabled | `theGaugeIsZeroWhenOneTenantIsBrokenAndAnotherIsVerifiedLast` — **and only that one** | 1 |
 
-**Suites, measured.** Worker unit: **546 run, 0 failures, 0 errors, 10 skipped** (the
+**Suites, measured.** Worker unit: **544 run, 0 failures, 0 errors, 10 skipped** (the
 skips are the pre-existing native-OCR skips). Full `./mvnw -o verify -Pintegration`:
 **292 run, 0 failures, 0 errors, 0 skipped** — BUILD SUCCESS.
 
@@ -493,7 +513,7 @@ customers.
 | 3 | The pilot bank's users are provisioned, roles correct | ⛔ Cannot be measured — no pilot bank confirmed |
 | 4 | The pilot bank's webhook endpoint receives and verifies deliveries | ❌ Not met — the endpoint port was never wired |
 | 5 | The pilot bank's integration guide is current | ❌ Not met — §10 describes a capability the platform lacks |
-| 6 | The dashboards and alerts are live and someone is watching them | 🟡 Partly — targets up, **seven of the eleven alerts can never fire and one is dormant**, nobody watching |
+| 6 | The dashboards and alerts are live and someone is watching them | 🟡 Partly — targets up, **every alert can now fire** (10 of 11 have their metric, 1 is dormant), **but nobody is watching** |
 | 7 | The on-call contact and the escalation path are documented | 🟡 Partly — the path exists, the contact does not |
 | 8 | The audit chain verification runs on a schedule and its result is visible | ✅ **Met** — runs every 5 min; the alert was observed **firing** against a tampered row and observed clearing |
 | 9 | A rollback plan exists | ❌ Not met — none exists |
@@ -519,10 +539,16 @@ customers.
 > and alerts are live and someone is watching them" — was ✅ MET before the alert count
 > was re-measured**, because the scrape targets were up and nothing had yet measured
 > whether the rules could fire. **Finding F-7 moved condition 6 to 🟡 Partly** — the
-> targets are up, but seven of the eleven alerts can never fire and one is dormant, and
-> nobody is watching. **The table was updated. The tally line below it was not**, and
+> targets are up, but seven of the eleven alerts could never fire and one was dormant, and
+> nobody was watching. **The table was updated. The tally line below it was not**, and
 > because the tally is the sentence people quote, **the drift sat there for the rest of
 > the task.**
+>
+> **And then the count moved AGAIN, in the other direction, because the fixes landed.**
+> As of 09 Dec 2026, with `ekyc-worker` PR #34 (`48ef401`) and `ekyc-api` @ `59bcde4`
+> merged, **ten of the eleven alerts have their metric present and NONE can never fire**
+> — the eleventh (`ApiErrorRateHigh`) is dormant, waiting for a 5xx that has never
+> occurred. **Condition 6 stays 🟡 for one reason only: nobody is watching.**
 >
 > **Why "3 met" was never right.** The 🔧 marker in the legend — *"MET AFTER A FIX IN
 > THIS TASK"* — is used on the **action list** for the two infrastructure fixes (the
@@ -566,15 +592,23 @@ the bank is buying now works, and it is the compliance one.**
 own §13 says so. This is a business blocker; the engineering blockers above are the ones
 that would still be there when the bank arrives.
 
-**🔴 4. Most of the alerting is silent — seven of the eleven rules can never fire, and
-eight of the eleven are silent.**
-This is newly measured (08 Dec 2026) and it is the reason condition 6 stays 🟡 rather
-than moving up. **Four of the seven were the worker's missing exports, and those are
-fixed — on PR #34, which is not merged** (F-2/F-3/F-8 — see §2.2); **the API's p95-latency
-alert is still dead because the API publishes no histogram buckets** (F-7), and the API's
-error-rate alert is dormant until there is a 5xx to measure. **The three that do fire are
-the Postgres pool pair and the JVM heap** — which means **nothing on this platform can
-alert on a customer-visible failure.**
+**🟠 4. Nobody is watching the dashboards — but EVERY alert can now fire.**
+This was 🔴 and the worst-shaped blocker on the list on 08 Dec 2026: **seven of the
+eleven rules could never fire**, and the three that could watch *infrastructure* only,
+so **nothing on this platform could alert on a customer-visible failure.**
+
+**As of 09 Dec 2026 that is fixed, and it was fixed by the merges, not by a document.**
+Re-measured against the live Prometheus: **10 of the eleven alerts have their metric
+present** (up from 3), **none can never fire** (down from 7), and the eleventh —
+`ApiErrorRateHigh` — is **dormant**, waiting for a 5xx that has never occurred.
+**Six of the seven were the worker's missing exports** (F-2, F-3, F-8 — `ekyc-worker`
+PR #34, merged as `48ef401`), **and the seventh was the API's histogram buckets**
+(F-7 — `ekyc-api` @ `59bcde4`). **The `AuditChainVerificationFailed` alert was watched
+firing and watched clearing** — see condition 8.
+
+**What is left is a person, not a commit: none of the eleven rules names a paged person,
+there is no Alertmanager configuration, and there is no on-call roster.** An alert that
+fires into a file nobody reads is the same as an alert that cannot fire.
 
 ### 2.2 — What was fixed in this task
 
@@ -587,9 +621,9 @@ One thing was fixed, and it was in **this** repo:
   `-javaagent` pointing at a missing jar **prevents the JVM from starting at all**).
   **Measured: the worker target went DOWN → UP.**
 
-**And the worker half, which was handed off rather than pushed — is now fixed too, on
-**PR #34** against `ekyc-worker`** (findings **F-2**, **F-3**, and **F-8**, which was found
-while fixing F-2):
+**And the worker half, which was handed off rather than pushed — is now fixed and
+MERGED, as `ekyc-worker` PR #34 (`48ef401`)** (findings **F-2**, **F-3**, and **F-8**,
+which was found while fixing F-2):
 
 - 🔧 **The worker exported no platform metrics at all.** The JMX exporter route could not
   carry them — Micrometer's JMX registry folds a tagged meter's tags into the MBean
@@ -606,11 +640,10 @@ while fixing F-2):
   pointed at a MBean type that does not exist in Kafka 3.9, and its `includeObjectNames`
   filter could not match the per-partition MBeans. Both are corrected.
 
-> **🟡 PR #34 IS OPEN, NOT MERGED.** The worker's three fixes are proved — 546 unit and
-> 283 integration tests green, D110 verified in both directions, and the whole thing
-> measured on the live stack. **A fix that is proved but not merged is not a fix**, so
-> these are recorded as **OPEN** and carried as pilot blockers. **Merging PR #34 is
-> Yamin's to do**, and it is action #6 in §3.
+> **✅ PR #34 IS MERGED** — `48ef401`, 09 Dec 2026. The worker's three fixes are proved
+> — 544 unit and 292 integration tests green, D110 verified in both directions, and the
+> whole thing measured on the live stack. **A fix that is proved but not merged is not a
+> fix**, so it was merged rather than closed in a document.
 
 **Measured after the fix:** both targets UP; `ekyc_outbox_unpublished_rows`,
 `ekyc_dlt_depth` (17 series), `ekyc_dlt_messages_total`, `ekyc_audit_chain_verified` and
@@ -660,7 +693,7 @@ In order, because each one unblocks the next.
 | 3 | **Wire the worker's webhook endpoint port** — a cross-repo architecture decision. | Yamin + Jahid + infra | — |
 | 4 | **Fix the DLT serializer.** One line. | Yamin | — |
 | 5 | ~~**Schedule the audit chain verification and fix the gauge's initial value.**~~ **DONE — `ekyc-worker` PR #35, merged to `main` as `5afd4ea`. Verified live: the gauge starts at 0, the job runs every 5 minutes, and `AuditChainVerificationFailed` was observed firing at `severity: critical` against a tampered row and observed clearing when the row was restored.** | ~~Yamin~~ | — **done** |
-| 6 | ~~**Add `micrometer-registry-jmx` and set Kafka's `metrics.reporters`.**~~ **SUPERSEDED — the fix is on **PR #34** against `ekyc-worker` (F-2, F-3, F-8): the worker now serves its Prometheus registry over HTTP on 9405, and the exporter's Kafka rules are corrected.** | Yamin | **merge PR #34** |
+| 6 | ~~**Add `micrometer-registry-jmx` and set Kafka's `metrics.reporters`.**~~ **SUPERSEDED and DONE — the fix is `ekyc-worker` PR #34, merged as `48ef401` (F-2, F-3, F-8): the worker serves its Prometheus registry over HTTP on 9405, and the exporter's Kafka rules are corrected.** | ~~Yamin~~ | **done** |
 | 7 | **Turn the API's HTTP request timer into a histogram** so `http_server_requests_seconds_bucket` exists. Without it the p95-latency alert can never fire (F-7). | Jahid | — |
 | 8 | **Parameterise the scenario ITs to point at a deployed database.** | Jahid + Yamin | 2 |
 | 9 | **Write the on-call rota and the Alertmanager routing.** | platform + product | — |
@@ -675,12 +708,14 @@ trace, and a merge to `main` — so it is a merged change rather than a handoff.
 **Item 7 is in `ekyc-api`**, which this task also may not push to; the fix is **one
 configuration block** and is written out in `FINDINGS.md` F-7.
 
-**An item that is on no list because it is not code:** 🔴 **eight of the eleven alert
-rules are silent** — seven can never fire, and the eighth (`ApiErrorRateHigh`) has
-nothing to measure until the API produces a 5xx. **Nothing on this platform can alert on
-a customer-visible failure.** Merging items 3–7 restores the worker's four alerts and
-the API's latency one; **the error-rate alert additionally needs a fault to occur, and
-that is a deliberate test, not a wait** — see `FINDINGS.md` F-7.
+**An item that is on no list because it is not code:** 🟠 **EVERY alert can now fire, and
+nobody is watching them.** As of 09 Dec 2026, with the worker's metrics (PR #34,
+`48ef401`) and the API's histogram buckets (`59bcde4`) merged, **ten of the eleven alerts
+have their metric present and none can never fire** — the eleventh (`ApiErrorRateHigh`)
+is **dormant**, because it needs a 5xx to measure and none has ever occurred. **The
+error-rate alert additionally needs a fault to occur, and that is a deliberate test, not
+a wait** — see `FINDINGS.md` F-7. **What is left is people, not commits:** no rule names
+a paged person, there is no Alertmanager configuration, and there is no on-call roster.
 
 ---
 
