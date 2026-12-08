@@ -400,9 +400,10 @@ new JmxMeterRegistry(JmxConfig.DEFAULT, io.micrometer.core.instrument.Clock.SYST
 > **Correction, re-measured 08 Dec 2026 — the real number is SEVEN, not four.**
 > Every one of the eleven alert rules and all nineteen recording rules were checked
 > against **live Prometheus** (`/api/v1/query` on each rule's output, and
-> `/api/v1/rules` for each rule's health). **Seven of the eleven alerts can never fire.**
-> The three the worker's missing metrics kill are the four named above, and there are
-> **three more that have nothing to do with the worker**:
+> `/api/v1/rules` for each rule's health). **Seven of the eleven alerts can never fire,
+> one is dormant, and three can.**
+> The worker's missing metrics kill **six** (the four named above plus the two Kafka-lag
+> alerts), and there is **one more that has nothing to do with the worker**:
 >
 > | Alert | Watches | Live? |
 > |---|---|---|
@@ -413,7 +414,7 @@ new JmxMeterRegistry(JmxConfig.DEFAULT, io.micrometer.core.instrument.Clock.SYST
 > | `DeadLetterMessagePresent` | `ekyc_dlt_messages_total` | 🔴 **0 series** |
 > | `AuditChainVerificationFailed` | `ekyc_audit_chain_verified` | 🔴 **0 series** |
 > | `ApiLatencyHigh` | `ekyc:http_latency_p95:rate5m` | 🔴 **0 series** |
-> | `ApiErrorRateHigh` | `ekyc:http_error_ratio:rate5m` | 🔴 **0 series** |
+> | `ApiErrorRateHigh` | `ekyc:http_error_ratio:rate5m` | 🟡 **DORMANT** — alive on `_count`; only its numerator is empty (no 5xx yet) |
 > | `PostgresConnectionPoolExhausted` | `hikaricp_connections_pending` | ✅ live |
 > | `PostgresConnectionsNearLimit` | `hikaricp_connections_*` | ✅ live |
 > | `JvmHeapPressure` | `ekyc:jvm_heap_used_ratio` | ✅ live |
@@ -429,17 +430,31 @@ new JmxMeterRegistry(JmxConfig.DEFAULT, io.micrometer.core.instrument.Clock.SYST
 > 1. **Every rule reports `health: ok`.** Prometheus evaluates an empty result
 >    successfully — "the expression matched nothing" is not an error. **A rule's health
 >    says the rule was evaluated, not that it can fire.**
-> 2. **`ekyc:http_error_ratio:rate5m` returns 0 series for the same reason**
->    (`http_server_requests_seconds_bucket`), and `ekyc:http_latency_p50/p99` with it.
->    The **API error-rate alert is dead too**, and it is one of the two most valuable
->    alerts on the platform.
+> 2. **`ekyc:http_latency_p50:rate5m` and `ekyc:http_latency_p99:rate5m` also return 0
+>    series, for the same reason as the p95 rule** — they read
+>    `http_server_requests_seconds_bucket` too.
 >
-> **So the honest count is 7 dead of 11.** The remaining **3 live** ones are the Postgres
-> pool pair and the JVM heap one. **Merging this handoff's fixes alone does not make the
-> alerting whole** — **the API's missing histogram buckets are a separate defect in
-> `ekyc-api`**, recorded in `FINDINGS.md` as **F-7**, and **its fix is proven with a
-> D110 break in both directions** (probe on → the p95 rule produced real values; probe
-> off → it went back to zero).
+> **🔴 AND A CORRECTION TO THIS HANDOFF'S OWN EARLIER TEXT, WHICH WAS WRONG.** An earlier
+> version of this section said **`ekyc:http_error_ratio:rate5m` returns 0 series "for the
+> same reason (`http_server_requests_seconds_bucket`)" and that "the API error-rate alert
+> is dead too".** **That was false — and it was a copy of a false claim rather than a
+> measurement.** The error-ratio rule reads
+> `http_server_requests_seconds_count` — **`_count`, not `_bucket`** — so **the missing
+> buckets do not touch it at all.** Measured against the live Prometheus: its
+> **denominator returns 2 series** and only its **numerator** (`status=~"5.."`) is empty,
+> because no 5xx traffic has ever occurred. **The metric carries a `status` label, so a
+> single 5xx response would make this alert fire.** It is **DORMANT, not dead.**
+>
+> **Why this matters beyond this one row:** the API error-rate alert is **one of the two
+> most valuable alerts on the platform** — it is the only customer-visible one. Calling it
+> dead would have sent a team looking for a bug in a rule that works.
+>
+> **So the honest count is: 7 can never fire, 1 is dormant, 3 can fire.** The **3 live**
+> ones are the Postgres pool pair and the JVM heap one. **Merging this handoff's fixes
+> alone does not make the alerting whole** — **the API's missing histogram buckets are a
+> separate defect in `ekyc-api`**, recorded in `FINDINGS.md` as **F-7**, and **its fix is
+> proven with a D110 break in both directions** (probe on → the p95 rule produced real
+> values; probe off → it went back to zero).
 >
 > **🔴 The consequence, stated plainly: nothing on this platform can currently alert on
 > a customer-visible failure.** The three live alerts are the database connection pool

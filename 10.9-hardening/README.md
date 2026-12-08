@@ -29,6 +29,15 @@ publishes **no histogram buckets**, so its p95-latency alert is structurally dea
 heap — which means nothing on this platform can currently alert on a customer-visible
 failure.**
 
+**And a second re-measurement of the same number, the same day, corrected it further.**
+The first pass evaluated each alert's **thresholded expression**, which measures *"is it
+firing right now"* rather than *"can it ever fire"* — so every alert whose condition is
+currently false looked dead, including the healthy ones. **Measuring the metric each
+rule reads instead gives: SEVEN can never fire, ONE (`ApiErrorRateHigh`) is DORMANT —
+alive on `_count`, with only an empty numerator because no 5xx has ever occurred — and
+THREE can fire.** The headline is unchanged; the dormancy is not a defect, and calling
+it one would have sent someone to fix a system that works.
+
 **Nothing was silently deferred.** Every finding is in exactly one of two places — the
 pilot checklist (a blocker) or the post-pilot list (not a blocker, with a reason).
 

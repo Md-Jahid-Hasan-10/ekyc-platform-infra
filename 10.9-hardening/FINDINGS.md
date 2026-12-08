@@ -352,7 +352,7 @@ rules were checked against **live Prometheus**:
    `ekyc:http_latency_p95:rate5m` is
    `histogram_quantile(0.95, sum by (uri, le) (rate(http_server_requests_seconds_bucket{job="ekyc-api"}[5m])))`.
 
-**So `ApiLatencyHigh` can never fire.** And so can **`ApiErrorRateHigh`**, because
+**So `ApiLatencyHigh` can never fire.** **`ApiErrorRateHigh` is a different story**, because
 `ekyc:http_error_ratio:rate5m` is
 `sum by (uri) (rate(http_server_requests_seconds_count{job="ekyc-api", status=~"5.."}[5m]))
 / clamp_min(sum by (uri) (rate(http_server_requests_seconds_count{job="ekyc-api"}[5m])), 0.001)`
@@ -360,7 +360,7 @@ rules were checked against **live Prometheus**:
 **It returns 0 series because `http_server_requests_seconds_count` exists but carries no
 `status="5.."` label** — the API's `http_server_requests_seconds_count` series carry
 `uri`, `method`, `status`, `outcome` and `exception` labels, and the seed traffic is all
-successful.
+successful. **So `ApiErrorRateHigh` is DORMANT, not dead** — see the measured probe below.
 
 > **Correction to an earlier draft of this task: the error-ratio alert was reported dead
 > because of the missing buckets. It is not. The buckets kill the *latency* rule and the
@@ -378,10 +378,46 @@ successful.
 | `DeadLetterMessagePresent` | `ekyc_dlt_messages_total` | 🔴 **0 series** — worker never exports it |
 | `AuditChainVerificationFailed` | `ekyc_audit_chain_verified` | 🔴 **0 series** — worker never exports it |
 | `ApiLatencyHigh` | `ekyc:http_latency_p95:rate5m` | 🔴 **0 series** — no buckets (this finding) |
-| `ApiErrorRateHigh` | `ekyc:http_error_ratio:rate5m` | 🔴 **0 series** — no `status="5.."` traffic yet |
+| `ApiErrorRateHigh` | `ekyc:http_error_ratio:rate5m` | 🟡 **DORMANT** — the rule is alive on `_count`; its denominator returns **2 series** and its numerator is empty only because no `status="5.."` traffic has occurred. **A single 5xx would make it fire.** |
 | `PostgresConnectionPoolExhausted` | `hikaricp_connections_pending` | ✅ **live** |
 | `PostgresConnectionsNearLimit` | `hikaricp_connections_*` | ✅ **live** |
 | `JvmHeapPressure` | `ekyc:jvm_heap_used_ratio` | ✅ **live** |
+
+**THE COUNT: SEVEN CAN NEVER FIRE, ONE IS DORMANT, THREE CAN FIRE.**
+
+> 🔴 **CORRECTION, re-measured 08 Dec 2026 (D157 — a count is a measurement, not a
+> narrative).** An earlier draft of this task said **seven of the eleven alerts can never
+> fire** and listed **`ApiErrorRateHigh` among them**. **That was wrong, and the reason it
+> was wrong is the most useful thing in this finding.**
+>
+> **The measurement was done by evaluating each alert's THRESHOLDED EXPRESSION** —
+> `ekyc:http_error_ratio:rate5m > 0.05`, `hikaricp_connections_pending > 0`, and so on.
+> **That measures "is it firing NOW", not "can it EVER fire"** — and every alert whose
+> condition is currently false returns an empty vector, including the healthy ones.
+> Probed that way, all eleven look dead, which is obviously wrong, because three of them
+> demonstrably have live data behind them.
+>
+> **The correct probe looks at the metric the rule READS.** Doing that:
+>
+> | Probe | Result |
+> |---|---|
+> | `ekyc:http_error_ratio:rate5m` | **0 series** — but see below |
+> | `sum by (uri) (rate(http_server_requests_seconds_count{job="ekyc-api"}[5m]))` — the **denominator** | **2 series** ✅ |
+> | `sum by (uri) (rate(http_server_requests_seconds_count{job="ekyc-api", status=~"5.."}[5m]))` — the **numerator** | **0 series** |
+> | `http_server_requests_seconds_count{job="ekyc-api"}` label set | `uri`, `method`, **`status`**, `outcome`, `exception` — **the live series show `status="200"`** |
+> | `count by (__name__) ({job="ekyc-worker"})` | **50 distinct metric names, of which `ekyc_*` = 0** |
+>
+> **So the numerator is empty only because the ratio's condition has never been true.**
+> The metric carries a `status` label, so **one 5xx response would produce a numerator,
+> the ratio would become non-empty, and `ApiErrorRateHigh` would fire.** It is
+> **DORMANT**, not dead.
+>
+> **THE HEADLINE IS UNCHANGED, AND THAT IS THE POINT:** the seven that can never fire are
+> unchanged, the three that can fire are unchanged, and **nothing on this platform can
+> currently alert on a customer-visible failure** — because all three live alerts watch
+> *infrastructure*, and the one customer-visible alert that is merely dormant has never
+> had anything to fire on. **But the DORMANT ONE IS NOT A DEFECT**, and reporting it as one
+> would have sent the next person to fix a system that is working.
 
 **Two traps that make a broken rule look healthy, and both are worth naming:**
 

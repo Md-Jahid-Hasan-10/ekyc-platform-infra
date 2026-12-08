@@ -221,17 +221,48 @@ and the worker panels show *no data* even though the target is UP.
 Alertmanager configuration** and **no on-call roster**. So an alert fires into a file
 that nobody reads.
 
-**🔴 And most of them could not fire anyway.** Measured on 08 Dec 2026 by querying every
-rule's expression against the live Prometheus: **seven of the eleven alerts can never
-fire.** Four because the worker exports nothing; two Kafka-lag alerts for the same
-reason; **the API's p95-latency alert because the API publishes no histogram buckets**
-(F-7); and the API's error-rate alert because no 5xx traffic has ever occurred. **Every
-rule reports `health: ok`** — Prometheus evaluates an empty result successfully, so a
-dead rule looks healthy in `/api/v1/rules`. The full table is in `FINDINGS.md` F-7 and
-`STAFF-OPERATIONS.md` §3.3.
+**🔴 And most of them could not fire anyway.** Measured on 08 Dec 2026 by looking, for
+each rule, at the metric that rule READS: **seven of the eleven alerts can never fire,
+one is dormant, and three can fire.** Four because the worker exports nothing; two
+Kafka-lag alerts for the same reason; **the API's p95-latency alert because the API
+publishes no histogram buckets** (F-7). **Every rule reports `health: ok`** — Prometheus
+evaluates an empty result successfully, so a dead rule looks healthy in
+`/api/v1/rules`. The full table is in `FINDINGS.md` F-7 and `STAFF-OPERATIONS.md` §3.3.
+
+**🔴 CORRECTION, re-measured 08 Dec 2026 (D157 — a count is a measurement, not a
+narrative).** An earlier draft of this document said **seven of the eleven alerts can
+never fire**. **Re-measuring it against the live Prometheus, per-alert, by looking at the
+metric each alert READS rather than at the thresholded comparison, gives a different and
+more precise answer: SEVEN CAN NEVER FIRE, ONE IS DORMANT, AND THREE CAN FIRE.**
+
+The one that changed is **`ApiErrorRateHigh`**, and it changed because of the way the
+measurement was done:
+
+- **The thresholded expression returns nothing when the condition is NOT met.** Evaluating
+  `ekyc:http_error_ratio:rate5m > 0.05` returns an empty vector — but so does
+  `ekyc:http_error_ratio:rate5m` itself, and so does `hikaricp_connections_pending > 0`,
+  which is a perfectly healthy alert. **Probing the alert expression measures "is it
+  firing now", not "can it ever fire".**
+- **The recording rule `ekyc:http_error_ratio:rate5m` is empty because its NUMERATOR is
+  empty** — `sum by (uri) (rate(http_server_requests_seconds_count{job="ekyc-api",
+  status=~"5.."}[5m]))` — and **its DENOMINATOR IS NOT**: the same query without the
+  `status=~"5.."` filter returns **2 series**. The API's request counter **carries a
+  `status` label** (the live series show `status="200"`), so **a single 5xx response
+  would produce a numerator, the ratio would become non-empty, and the alert would
+  fire.**
+- **So `ApiErrorRateHigh` is DORMANT, not dead.** The metric exists, the alert is wired,
+  and the condition has simply never been true. **Dormant is not the same as dead**, and
+  conflating them overstates the damage.
+
+**THE HONEST COUNT IS: 7 CAN NEVER FIRE, 1 IS DORMANT, 3 CAN FIRE** — and the three that
+can fire are the Postgres connection-pool pair and the JVM heap one. **The headline is
+unchanged, and that is the point: nothing on this platform can currently alert on a
+customer-visible failure**, because all three live alerts watch *infrastructure*, and the
+one customer-visible alert that is merely dormant has never had anything to fire on.
 
 **Blocker:** 🔴 **Nobody is watching the dashboards**, the worker panels are empty, and
-**eight of the eleven alerts are silent.**
+**eight of the eleven alerts are silent** (seven that can never fire, and one
+that is dormant).
 
 ---
 
@@ -375,7 +406,7 @@ customers.
 | 3 | The pilot bank's users are provisioned, roles correct | ⛔ Cannot be measured — no pilot bank confirmed |
 | 4 | The pilot bank's webhook endpoint receives and verifies deliveries | ❌ Not met — the endpoint port was never wired |
 | 5 | The pilot bank's integration guide is current | ❌ Not met — §10 describes a capability the platform lacks |
-| 6 | The dashboards and alerts are live and someone is watching them | 🟡 Partly — targets up, **seven of the eleven alerts can never fire**, nobody watching |
+| 6 | The dashboards and alerts are live and someone is watching them | 🟡 Partly — targets up, **seven of the eleven alerts can never fire and one is dormant**, nobody watching |
 | 7 | The on-call contact and the escalation path are documented | 🟡 Partly — the path exists, the contact does not |
 | 8 | The audit chain verification runs on a schedule and its result is visible | ❌ Not met — never runs, and the gauge starts at "verified" |
 | 9 | A rollback plan exists | ❌ Not met — none exists |
@@ -402,7 +433,8 @@ Both are severed today — one at an endpoint port that was never wired, one at 
 own §13 says so. This is a business blocker; the engineering blockers above are the ones
 that would still be there when the bank arrives.
 
-**🔴 4. Most of the alerting is silent — seven of the eleven rules can never fire.**
+**🔴 4. Most of the alerting is silent — seven of the eleven rules can never fire, and
+eight of the eleven are silent.**
 This is newly measured (08 Dec 2026) and it is the reason condition 6 stays 🟡 rather
 than moving up. Four of the seven are the worker's missing exports; **the API's
 p95-latency alert is dead because the API publishes no histogram buckets** (F-7), and

@@ -202,7 +202,8 @@ empty (F-3).
 dashboards that will show "no data"**, and the platform's own alerts for the DLT and the
 audit chain **watch metrics that do not exist**. **Seven of the eleven alert rules
 therefore cannot fire** — four because the worker exports nothing (F-2/F-3), and three
-more for reasons that have nothing to do with the worker (F-7). Until those are fixed,
+more for reasons that have nothing to do with the worker (F-7) — and an eighth,
+`ApiErrorRateHigh`, is merely **dormant** (alive, but with nothing to fire on). Until those are fixed,
 **the dashboards are not the detection mechanism** — §1.1's manual checks are.
 
 ### 3.3 — The 11 alert rules, and which can fire
@@ -218,13 +219,13 @@ Prometheus, and reading the API's own `/actuator/prometheus` output directly.**
 | `OutboxOldestEventStuck` | critical | 🔴 **No** | `ekyc_outbox_oldest_unpublished_age_seconds` — **0 series** |
 | `DeadLetterMessagePresent` | critical | 🔴 **No** | `ekyc_dlt_messages_total` — **0 series** |
 | `AuditChainVerificationFailed` | critical | 🔴 **No** | `ekyc_audit_chain_verified` — **0 series**, *and* the gauge would read `1` anyway |
-| `ApiErrorRateHigh` | warning | 🔴 **No** | the rule matches `status=~"5.."` — **no 5xx traffic has occurred**, so the ratio is empty |
+| `ApiErrorRateHigh` | warning | 🟡 **Dormant** | the rule matches `status=~"5.."`. **The metric exists and the rule is alive on `_count`** — the ratio's *denominator* returns **2 series**; only its *numerator* is empty, because no 5xx traffic has occurred. **One 5xx and it fires.** |
 | `ApiLatencyHigh` | warning | 🔴 **No** | `ekyc:http_latency_p95:rate5m` — **0 series**, because the API publishes **no histogram buckets** (F-7) |
 | `PostgresConnectionPoolExhausted` | critical | ✅ **Yes** | `hikaricp_connections_pending` — live |
 | `PostgresConnectionsNearLimit` | warning | ✅ **Yes** | `hikaricp_connections_*` — live |
 | `JvmHeapPressure` | warning | ✅ **Yes** | the api's JVM — live |
 
-**Three fire. Eight do not.**
+**Three fire. Seven can never fire. One is dormant.**
 
 > **Correction to an earlier draft of this document, which said "five fire, four
 > cannot".** The earlier claim was **not measured** — it was read off the expressions and
@@ -232,6 +233,34 @@ Prometheus, and reading the API's own `/actuator/prometheus` output directly.**
 > and the truth is worse: the two Kafka-lag alerts, the API's latency alert and the
 > API's error-rate alert were all listed as firing, and **none of them can.** A count is
 > a measurement, not a narrative (D157).
+
+> 🔴 **SECOND CORRECTION, same day, and it is the more instructive one.** The draft above
+> then said **"three fire, eight do not"**, listing **`ApiErrorRateHigh` among the eight
+> that cannot fire. That was also wrong**, and it was wrong **because of how it was
+> measured**: each alert's **thresholded expression** was evaluated
+> (`ekyc:http_error_ratio:rate5m > 0.05`, `hikaricp_connections_pending > 0`, …).
+> **That measures "is it firing right now", not "can it ever fire"** — and every alert
+> whose condition is currently false returns an empty vector, *including the healthy
+> ones*. Probed that way all eleven look dead, which is plainly wrong.
+>
+> **The correct probe looks at the metric the rule READS.** Measured that way:
+>
+> | Probe | Result |
+> |---|---|
+> | `ekyc:http_error_ratio:rate5m` | 0 series |
+> | its **denominator** — `sum by (uri) (rate(http_server_requests_seconds_count{job="ekyc-api"}[5m]))` | **2 series** ✅ |
+> | its **numerator** — the same with `status=~"5.."` | 0 series |
+> | the label set on `http_server_requests_seconds_count{job="ekyc-api"}` | `uri`, `method`, **`status`**, `outcome`, `exception` — the live series carry `status="200"` |
+> | `count by (__name__) ({job="ekyc-worker"})` | **50 distinct metric names; `ekyc_*` = 0** |
+>
+> **So `ApiErrorRateHigh` is DORMANT, not dead.** The metric is published, the rule is
+> wired, and the condition has simply never been true — **one 5xx response would make it
+> fire.** Reporting it as dead would have sent someone to fix a system that works.
+>
+> **The headline does not change: nothing on this platform can currently alert on a
+> customer-visible failure** — because all three live alerts watch *infrastructure*, and
+> the one customer-visible alert that is merely dormant has never had anything to fire
+> on. **But the dormant one is not a defect, and the seven that can never fire are.**
 
 **🔴 The trap that hid this: every rule reports `health: ok`.** Prometheus evaluates an
 empty result *successfully* — "the expression matched nothing" is not an error. **A

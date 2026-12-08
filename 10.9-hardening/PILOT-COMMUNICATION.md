@@ -430,6 +430,10 @@ and we are working on it, we will tell you it is broken and what the workaround 
 - **Seven of the eleven alert rules cannot fire today** — measured 08 Dec 2026 against
   the live monitoring. **During the pilot, a customer-visible failure is found by the
   daily check, not by an alert.** §1.7.
+- **Of the four that remain, three watch the infrastructure** (the Postgres connection
+  pool, the JVM heap) **and one — the API's error-rate alert — is merely dormant**: it is
+  wired and working, and has never had a server error to fire on. **No alert on this
+  platform watches for a customer-visible failure.** §1.7.
 
 **What we commit to before the pilot starts:**
 
