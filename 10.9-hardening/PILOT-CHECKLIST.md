@@ -539,7 +539,7 @@ customers.
 | 9 | A rollback plan exists | ❌ Not met — none exists |
 | 10 | The customer-facing copy reviewed by a native Bangla speaker | ❌ Not met — the review has not happened |
 
-**2 met. 4 partly met. 5 not met or unmeasurable.**
+**2 met. 4 partly met. 4 not met or unmeasurable.**
 > 🔴 **CORRECTION, re-measured 08 Dec 2026 by counting the table above (D157 — a count is
 > a measurement, not a narrative), then re-counted 09 Dec 2026 after F-4 closed, and
 > AGAIN after F-5 closed.** This
@@ -554,7 +554,16 @@ customers.
 > | ⛔ **CANNOT BE MEASURED** | **2** | 2, 3 |
 > | ❌ **NOT MET** | **2** | 9, 10 |
 >
-> **So the honest tally is: 2 MET, 4 PARTLY MET, 5 NOT MET OR UNMEASURABLE.**
+> **So the honest tally is: 2 MET, 4 PARTLY MET, 4 NOT MET OR UNMEASURABLE.**
+>
+> **🔴 AND THE HEADLINE ABOVE WAS OFF BY ONE — THE TABLE WAS RIGHT AND THE SENTENCE
+> WAS WRONG.** The line above this block read *"5 not met or unmeasurable"*, while the
+> recount table immediately beneath it says **2 CANNOT BE MEASURED + 2 NOT MET = 4**.
+> **A tally is a measurement, and this one was arithmetically wrong about the numbers
+> it had just measured** — the count was taken from the table, and then **not added up**.
+> **This is the same defect D157 warns about, one level deeper: not carrying a count
+> forward, but producing a number that does not follow from the table it claims to
+> summarise.**
 >
 > **🟢 AND THE COUNT MOVED A THIRD TIME, WHEN F-5 CLOSED (09 Dec 2026).** Condition 4
 > went ❌ → ✅ **MET** — the delivery was measured live against a bank receiver holding the

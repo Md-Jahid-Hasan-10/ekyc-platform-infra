@@ -117,7 +117,7 @@ pilot checklist (a blocker) or the post-pilot list (not a blocker, with a reason
 | 9 | A rollback plan exists | ❌ Not met — none existed; written by this task, unvalidated |
 | 10 | The customer-facing copy reviewed by a native Bangla speaker | ❌ Not met — the review has not happened |
 
-**2 met · 4 partly met · 5 not met or unmeasurable.**
+**2 met · 4 partly met · 4 not met or unmeasurable.**
 
 > 🔴 **Corrected 08 Dec 2026 by counting the checklist's own table.** The earlier
 > "3 met · 1 partly met · 6 not met" was wrong: **no condition was met.** The two
@@ -136,7 +136,7 @@ pilot checklist (a blocker) or the post-pilot list (not a blocker, with a reason
 > tenant's own secret. Condition 5 moved from **not met** to **partly met**: §10 now
 > describes a capability the platform actually has, but it still has **no pilot bank**
 > to be exercised against, so it cannot be *current* in the only sense that matters.
-> The count moved from *1 met · 3 partly · 6 not met* to **2 met · 4 partly · 5 not met
+> The count moved from *1 met · 3 partly · 6 not met* to **2 met · 4 partly · 4 not met
 > or unmeasurable**. **Recounted from the table again — the count is a measurement, not
 > a narrative (D157).**
 
