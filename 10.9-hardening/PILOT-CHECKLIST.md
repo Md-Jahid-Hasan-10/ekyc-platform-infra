@@ -5,7 +5,9 @@
 > *"a single document listing everything that must be true before the pilot bank goes live"*
 > — MASTER.md §10.9
 
-**Result: 3 of the 10 conditions are met. 1 is partly met. 6 are not met.**
+**Result: 0 of the 10 conditions are met. 3 are partly met. 7 are not met or unmeasurable.**
+*(Corrected 08 Dec 2026 — an earlier draft said 3 met, 1 partly, 6 not. Counting the table
+in §2 shows **no condition is met**; see the correction note there.)*
 
 Everything below was **measured on 08 Dec 2026** against the running stack, not read off a
 board. Where a condition could not be measured, it says so and names the blocker. Where a
@@ -412,7 +414,41 @@ customers.
 | 9 | A rollback plan exists | ❌ Not met — none exists |
 | 10 | The customer-facing copy reviewed by a native Bangla speaker | ❌ Not met — the review has not happened |
 
-**3 of 10 met.** 1 partly met. 6 not met or unmeasurable.
+**0 met. 3 partly met. 7 not met or unmeasurable.**
+> 🔴 **CORRECTION, re-measured 08 Dec 2026 by counting the table above (D157 — a count is
+> a measurement, not a narrative).** This line used to read **"3 of 10 met. 1 partly met.
+> 6 not met or unmeasurable."** **That was wrong, and the table it sits under is what
+> proves it.** Counting the ten rows by their status marker:
+>
+> | Status | Count | Conditions |
+> |---|---|---|
+> | ✅ **MET** | **0** | — **none** |
+> | 🟡 **PARTLY MET** | **3** | 1, 6, 7 |
+> | ⛔ **CANNOT BE MEASURED** | **2** | 2, 3 |
+> | ❌ **NOT MET** | **5** | 4, 5, 8, 9, 10 |
+>
+> **So the honest tally is: 0 MET, 3 PARTLY MET, 7 NOT MET OR UNMEASURABLE.**
+>
+> **Where the wrong tally came from.** It predates F-7. **Condition 6 — "the dashboards
+> and alerts are live and someone is watching them" — was ✅ MET before the alert count
+> was re-measured**, because the scrape targets were up and nothing had yet measured
+> whether the rules could fire. **Finding F-7 moved condition 6 to 🟡 Partly** — the
+> targets are up, but seven of the eleven alerts can never fire and one is dormant, and
+> nobody is watching. **The table was updated. The tally line below it was not**, and
+> because the tally is the sentence people quote, **the drift sat there for the rest of
+> the task.**
+>
+> **Why "3 met" was never right.** The 🔧 marker in the legend — *"MET AFTER A FIX IN
+> THIS TASK"* — is used on the **action list** for the two infrastructure fixes (the
+> worker's scrape target, the host-source-tree contamination). **It is not used on any of
+> the ten conditions**, because **no condition is satisfied**: every one of them asks
+> about a deployed environment, a pilot bank, or a running verification that does not
+> exist. **The two fixes are real and verified, and they are what moved condition 6 from
+> met to partly met — they did not satisfy any condition on their own.**
+>
+> **This makes the checklist WORSE, not better, and the direction of the error is the
+> point:** the earlier tally claimed three of the ten pilot conditions were satisfied.
+> **None of them are.** Every one of the ten still needs the pilot to start.
 
 ### 2.1 — The three that block the pilot most
 

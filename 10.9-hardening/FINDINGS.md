@@ -318,7 +318,7 @@ would be instructing an operator to do something that cannot be done.
 
 ---
 
-### F-7 — the API publishes no histogram buckets, so its latency and error-rate alerts can never fire — 🔴 **OPEN — pilot blocker, and it is not the worker's fault**
+### F-7 — the API publishes no histogram buckets, so its latency alert can never fire — 🔴 **OPEN — pilot blocker, and it is not the worker's fault**
 
 **Severity:** HIGH · **Owner:** Jahid (`ekyc-api`) · **Affects:** two of the eleven alert rules
 

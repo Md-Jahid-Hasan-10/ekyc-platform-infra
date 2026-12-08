@@ -24,6 +24,24 @@ Measured from the database after the seed was applied:
 Plus **15 pathological rows** and the tenant-A **trap row**. The seed is idempotent —
 running it twice leaves these counts unchanged.
 
+> 🔴 **COUNTS RE-MEASURED 08 Dec 2026, AND THE SESSION AND AUDIT FIGURES HAVE MOVED.**
+> The table above is what the seed produced **when it was applied**. Re-measuring the
+> live database afterwards gives **501 sessions** (413 / 45 / 43) and **128 audit rows**
+> (44 / 41 / 43) against the **41 + real / 41 / 43** and **41 / 41 / 43** shown above.
+> **Applications (41 / 42 / 43) and the 15 pathological rows are unchanged.**
+>
+> **Why they moved, and why it is not a defect:** the seed is idempotent and plants a
+> fixed number of rows, **but the platform keeps writing sessions and audit rows of its
+> own while the stack runs.** Tenant A's session count is literally **"41 + real"** —
+> those extra rows are sessions the *platform* created, and their existence is the whole
+> point of 10.7. **A live database's row counts are a moving target, and a count quoted
+> without saying when it was measured goes stale while still reading as precise** (D157).
+>
+> **The audit figure must be read as the tenant role sees it, through
+> `workflow.case_audit_view`.** The same count run as `ek_admin` reports **3 rows**,
+> because the superuser bypasses the forced RLS and — for two of the three tenants — sees
+> none of their rows at all. **128 is what the platform's own projection returns.**
+
 > The "**+ real**" in tenant A's session count is the point of the exercise: those are
 > sessions the **platform itself** created, not rows the fixture planted. The checks run
 > against a database that holds both.

@@ -11,7 +11,7 @@
 ## The result, in one paragraph
 
 **The pilot checklist is written, and it is not green.** Of the ten conditions the prompt
-names, **3 are met, 1 is partly met, and 6 are not met or cannot be measured.** The
+names, **0 are met, 3 are partly met, and 7 are not met or cannot be measured.** The
 largest gap is that **there is no deployed environment** — the compose stack runs only
 `sandbox` — and **three checklist conditions say "in the deployed environment"**, so they
 cannot be closed by a test. The next largest is that **the worker delivers no webhooks**,
@@ -71,7 +71,14 @@ pilot checklist (a blocker) or the post-pilot list (not a blocker, with a reason
 | 9 | A rollback plan exists | ❌ Not met — none existed; written by this task, unvalidated |
 | 10 | The customer-facing copy reviewed by a native Bangla speaker | ❌ Not met — the review has not happened |
 
-**3 met · 1 partly met · 6 not met or unmeasurable.**
+**0 met · 3 partly met · 7 not met or unmeasurable.**
+
+> 🔴 **Corrected 08 Dec 2026 by counting the checklist's own table.** The earlier
+> "3 met · 1 partly met · 6 not met" was wrong: **no condition is met.** The two
+> infrastructure fixes in this task are real and verified, but they moved condition 6
+> from met to *partly* met — **they did not satisfy any condition on their own**, and
+> every one of the ten still needs work before the pilot starts. See
+> `PILOT-CHECKLIST.md` §2 for the count and its correction note.
 
 ---
 
