@@ -16,9 +16,22 @@ largest gap is that **there is no deployed environment** — the compose stack r
 `sandbox` — and **three checklist conditions say "in the deployed environment"**, so they
 cannot be closed by a test. The next largest is that **the worker delivers no webhooks**,
 **the audit chain is never verified**, and **every dead-letter publication fails** — all
-three in `ekyc-worker`, which this task **may read but never push to**, so their fixes are
+three in `ekyc-worker`, which this task **may read but never push to**, so their fixes were
 **proved and handed off** rather than merged. **One thing was fixed and verified here**:
 the worker's Prometheus scrape target had been DOWN for the life of the stack.
+
+**🟢 AND ON 09 DEC 2026 THE WORKER'S AND THE API'S FIXES WERE MERGED, AND SIX OF THE SEVEN
+FINDINGS CLOSED.** The ownership question was answered by **doing the work in the repos'
+own workflows** — a branch, a PR carrying the D110 proof and the live evidence in its
+description, and a merge to `main`:
+
+| Finding | Repo | Merged as |
+|---|---|---|
+| F-2 (worker half), F-3, F-6, F-8 | `ekyc-worker` PR #34 | `48ef401` |
+| F-4 | `ekyc-worker` PR #35 | `5afd4ea` |
+| F-7 | `ekyc-api` | `59bcde4` |
+
+**F-5 remains open**, because it is a cross-repo architecture decision and not a patch.
 
 **And a seventh finding was added after the first draft of this folder was written.**
 Re-measuring the alert count — rather than carrying the earlier draft's "four alerts
@@ -29,14 +42,33 @@ publishes **no histogram buckets**, so its p95-latency alert is structurally dea
 heap — which means nothing on this platform can currently alert on a customer-visible
 failure.**
 
+**🟢 AND THAT COUNT WAS MEASURED AGAIN ON 09 DEC 2026, AFTER THE FIXES MERGED.**
+
+| | 08 Dec 2026 | 09 Dec 2026 |
+|---|---|---|
+| Alerts whose metric **can** fire | **3** | **10** |
+| Alerts that can **never** fire | **7** | **0** |
+| Alerts **dormant** (healthy, waiting for a 5xx) | 1 | 1 |
+
+The eleventh is `ApiErrorRateHigh`, and it is **dormant, not dead**: its denominator
+(`http_server_requests_seconds_count`) returns 1 series and only its 5xx numerator is
+empty — because no 5xx traffic has ever occurred. **Every alert can now fire. Nobody
+is watching them.**
+
 **And a second re-measurement of the same number, the same day, corrected it further.**
 The first pass evaluated each alert's **thresholded expression**, which measures *"is it
 firing right now"* rather than *"can it ever fire"* — so every alert whose condition is
 currently false looked dead, including the healthy ones. **Measuring the metric each
-rule reads instead gives: SEVEN can never fire, ONE (`ApiErrorRateHigh`) is DORMANT —
+rule reads instead gave: SEVEN can never fire, ONE (`ApiErrorRateHigh`) is DORMANT —
 alive on `_count`, with only an empty numerator because no 5xx has ever occurred — and
-THREE can fire.** The headline is unchanged; the dormancy is not a defect, and calling
-it one would have sent someone to fix a system that works.
+THREE can fire.** The dormancy is not a defect, and calling it one would have sent
+someone to fix a system that works.
+
+**🔴 AND ON 09 DEC 2026 THE COUNT WAS RE-MEASURED AGAIN, BECAUSE THE FIXES LANDED — AND IT
+MOVED.** With the worker's metrics and the API's histogram buckets merged, **ten of the
+eleven alerts have their metric present and NONE can never fire**; the eleventh
+(`ApiErrorRateHigh`) remains **dormant**, waiting for a 5xx that has never occurred.
+**The alert rules are no longer the problem. Nobody watching them is.**
 
 **Nothing was silently deferred.** Every finding is in exactly one of two places — the
 pilot checklist (a blocker) or the post-pilot list (not a blocker, with a reason).
@@ -52,7 +84,7 @@ pilot checklist (a blocker) or the post-pilot list (not a blocker, with a reason
 | **`POST-PILOT-LIST.md`** | What is legitimately not a pilot blocker, each with a reason — Stage 11's items plus what this stage added. |
 | **`STAFF-OPERATIONS.md`** | The operating procedure: the daily checks, the escalation path, reading the dashboards, the DLT, re-running the scenario suite, and the rollback plan. |
 | **`PILOT-COMMUNICATION.md`** | What the pilot bank is told about the limitations — the letter, plus what must be re-measured before it is sent. |
-| **`WORKER-HANDOFF.md`** | The four `ekyc-worker` fixes, with the proofs. **Not pushed** — that repo is read-only to this task. |
+| **`WORKER-HANDOFF.md`** | The `ekyc-worker` fixes, with the proofs. **Four of the five are now merged** (PR #34 and PR #35); **F-5 remains open** — that repo is read-only to this task, and F-5 is an architecture decision rather than a patch. |
 
 ---
 
@@ -65,20 +97,25 @@ pilot checklist (a blocker) or the post-pilot list (not a blocker, with a reason
 | 3 | The pilot bank's users provisioned, roles correct | ⛔ Cannot be measured — no pilot bank confirmed |
 | 4 | The pilot bank's webhook endpoint receives and verifies deliveries | ❌ Not met — the endpoint port was never wired |
 | 5 | The pilot bank's integration guide is current | ❌ Not met — §10 describes a capability the platform lacks |
-| 6 | The dashboards and alerts live and someone is watching them | 🟡 Partly — targets up, **7 of 11 alerts can never fire**, nobody watching |
+| 6 | The dashboards and alerts live and someone is watching them | 🟡 Partly — targets up, **every alert can now fire** (10 of 11 have their metric, 1 is dormant), **but nobody is watching** |
 | 7 | The on-call contact and the escalation path documented | 🟡 Partly — the path exists, the contact does not |
-| 8 | The audit chain verification runs on a schedule, result visible | ❌ Not met — never runs, and the gauge starts at "verified" |
+| 8 | The audit chain verification runs on a schedule, result visible | ✅ **Met** — runs every 5 min; the alert was observed **firing** against a tampered row and observed clearing |
 | 9 | A rollback plan exists | ❌ Not met — none existed; written by this task, unvalidated |
 | 10 | The customer-facing copy reviewed by a native Bangla speaker | ❌ Not met — the review has not happened |
 
-**0 met · 3 partly met · 7 not met or unmeasurable.**
+**1 met · 3 partly met · 6 not met or unmeasurable.**
 
 > 🔴 **Corrected 08 Dec 2026 by counting the checklist's own table.** The earlier
-> "3 met · 1 partly met · 6 not met" was wrong: **no condition is met.** The two
+> "3 met · 1 partly met · 6 not met" was wrong: **no condition was met.** The two
 > infrastructure fixes in this task are real and verified, but they moved condition 6
-> from met to *partly* met — **they did not satisfy any condition on their own**, and
-> every one of the ten still needs work before the pilot starts. See
-> `PILOT-CHECKLIST.md` §2 for the count and its correction note.
+> from met to *partly* met — **they did not satisfy any condition on their own**.
+> See `PILOT-CHECKLIST.md` §2 for the count and its correction note.
+>
+> 🟢 **Updated 09 Dec 2026 by counting the same table again.** Condition 8 became
+> **met** when the audit-chain verification job was merged (`ekyc-worker` PR #35,
+> `5afd4ea`) and observed running on a schedule against a live tampered row. The
+> count moved from *0 met · 3 partly · 7 not met* to **1 met · 3 partly · 6 not met
+> or unmeasurable**. The recount came from the table, not from the narrative.
 
 ---
 
@@ -87,12 +124,12 @@ pilot checklist (a blocker) or the post-pilot list (not a blocker, with a reason
 | Finding | Severity | Status |
 |---|---|---|
 | **F-1** no production deployment path | HIGH | **OPEN** — the largest gap |
-| **F-2** worker exports no metrics | HIGH | **HALF FIXED** — the infra half is fixed and verified here |
-| **F-3** no Micrometer or Kafka MBeans | HIGH | **OPEN** — `ekyc-worker` |
-| **F-4** audit chain never verified; gauge starts healthy | HIGH | **OPEN** — `ekyc-worker` |
+| **F-2** worker exports no metrics | HIGH | ✅ **CLOSED** — `ekyc-worker` PR #34, `48ef401` |
+| **F-3** no Micrometer or Kafka MBeans | HIGH | ✅ **CLOSED** — `ekyc-worker` PR #34, `48ef401` |
+| **F-4** audit chain never verified; gauge starts healthy | HIGH | ✅ **CLOSED** — `ekyc-worker` PR #35, `5afd4ea` |
 | **F-5** no webhooks delivered | HIGH | **OPEN** — an architecture decision |
-| **F-6** every DLT publication fails | HIGH | **OPEN — fix PROVEN** — `ekyc-worker` |
-| **F-7** API publishes no histogram buckets | HIGH | **OPEN** — `ekyc-api` — found while re-measuring the alert count |
+| **F-6** every DLT publication fails | HIGH | ✅ **CLOSED** — `ekyc-worker` PR #34, `48ef401` |
+| **F-7** API publishes no histogram buckets | HIGH | ✅ **CLOSED** — `ekyc-api` @ `59bcde4` |
 | 10.6's F-02, the `/internal/**` guard | HIGH | **OPEN** — decision request written, pinning test exists |
 | 10.6's four `ekyc-web` findings | — | **OPEN** — handed off |
 | 10.7's §6 items | — | ✅ **CLOSED** |
@@ -152,7 +189,7 @@ actions, in dependency order, with owners.
 ## A note on how these numbers were produced
 
 **Everything here was measured on 08 Dec 2026 against the running stack.** Test counts
-(70 API, 283 worker, 91 isolation checks) were **re-run**, not carried forward — a count
+(70 API, 292 worker, 91 isolation checks) were **re-run**, not carried forward — a count
 is a measurement, not a narrative. The provider names, the rate limits, the OTP budgets
 and the audit chain's shape were **read from the source and the live database**, and two
 of the queries in the staff manual were **run and corrected** before they were written

@@ -41,8 +41,21 @@ pushed by someone else without the context, without the proof, and without the D
 observation that makes it safe to review.
 
 **A fix that is proved but not merged is not a fix — it is a finding with a head start.**
-So each item below is recorded as **OPEN, PROVEN, HANDED OFF**, and the pilot checklist
-carries it as a blocker. Nothing has been quietly closed.
+So each item below was recorded as **OPEN, PROVEN, HANDED OFF**, and the pilot checklist
+carried it as a blocker. Nothing was quietly closed.
+
+**🟢 AND ON 09 DEC 2026 THEY WERE ALL MERGED.** The ownership question was answered by
+**doing the work in the repo's own workflow** rather than by editing files in place: a
+branch, a PR carrying the D110 proof and the live evidence in its description, and a
+merge to `main`.
+
+| Finding | PR | Merged as |
+|---|---|---|
+| **F-3**, **F-6**, **F-8** (and F-2's worker half) | `ekyc-worker` **#34** | `48ef401` |
+| **F-4** | `ekyc-worker` **#35** | `5afd4ea` |
+
+**F-5 REMAINS OPEN**, because it is not a patch — it is a cross-repo architecture
+decision, and §5 says what it needs.
 
 ### 0.2 — The order the fixes should be applied in
 
@@ -393,7 +406,7 @@ design can be shown to matter.
 
 The last row is the one that matters: it is the shape where only one mechanism can fire.
 
-**Suites, measured.** Worker unit: **546 run, 0 failures, 0 errors, 10 skipped** (the
+**Suites, measured.** Worker unit: **544 run, 0 failures, 0 errors, 10 skipped** (the
 skips are the pre-existing native-OCR skips). Full `./mvnw -o verify -Pintegration`:
 **292 run, 0 failures, 0 errors, 0 skipped** — BUILD SUCCESS.
 
@@ -412,12 +425,12 @@ rather than by editing files in place.**
 
 ---
 
-## 3. F-3 — the worker JVM registers no Micrometer or Kafka MBeans — 🟡 **ON PR #34, NOT MERGED**
+## 3. F-3 — the worker JVM registers no Micrometer or Kafka MBeans — ✅ **MERGED**
 
-**Severity:** HIGH · **Pilot blocker** (as the cause of F-2) · **Status:** the fix is
-**PR #34** against `ekyc-worker` (`fix/10.9-worker-metrics-endpoint`) and is **not
-merged**; this section records **what was built and why**, so the PR review does not have
-to rediscover it.
+**Severity:** HIGH · **Pilot blocker** (as the cause of F-2) · **Status:** **CLOSED** —
+`ekyc-worker` PR #34 (`fix/10.9-worker-metrics-endpoint`), merged to `main` as
+`48ef401` on 09 Dec 2026. This section records **what was built and why**, so the
+reasoning survives the merge.
 
 > ### ⚠️ THIS SECTION WAS WRITTEN BEFORE THE FIX WAS BUILT, AND ITS PRESCRIPTION WAS WRONG.
 >
@@ -888,19 +901,20 @@ sent anything"* (§2.4 there).
 
 | # | Finding | Severity | Fix | Where | Proven? | Status |
 |---|---|---|---|---|---|---|
-| **F-6** | Every DLT publication fails | HIGH | **One line** — drop `.noTypeInfo()` | `ekyc-worker` | ✅ **Both directions** | **OPEN — on PR #34, not merged** |
+| **F-6** | Every DLT publication fails | HIGH | **One line** — drop `.noTypeInfo()` | `ekyc-worker` | ✅ **Both directions + live** | ✅ **MERGED — PR #34, `48ef401`** |
 | **F-4** | The audit chain is never verified; the gauge starts healthy | HIGH | **Schedule it + initial value `1`→`0`** — plus the discovery function, the single gauge write, and the unreadable-tenant rule | `ekyc-worker` | ✅ **Both directions + live tamper→alert→clear** | ✅ **MERGED — PR #35, `5afd4ea`** |
-| **F-3** | No Micrometer or Kafka MBeans | HIGH | **Serve the Prometheus registry over HTTP on 9405** | `ekyc-worker` | ✅ **Both directions + live** | 🟡 **ON PR #34, not merged** |
-| **F-8** | The Kafka per-topic lag was never produced | HIGH | **Correct the exporter's rule and `includeObjectNames`** | `ekyc-worker` | ✅ **Measured on the live MBean server** | 🟡 **ON PR #34, not merged** |
+| **F-3** | No Micrometer or Kafka MBeans | HIGH | **Serve the Prometheus registry over HTTP on 9405** | `ekyc-worker` | ✅ **Both directions + live** | ✅ **MERGED — PR #34, `48ef401`** |
+| **F-8** | The Kafka per-topic lag was never produced | HIGH | **Correct the exporter's rule and `includeObjectNames`** | `ekyc-worker` | ✅ **Measured on the live MBean server** | ✅ **MERGED — PR #34, `48ef401`** |
 | **F-5** | No webhooks delivered | HIGH | **An architecture decision** | `ekyc-worker` + `ekyc-api` + infra | — | **OPEN — decision request** |
 | **F-2** | The worker's scrape target was DOWN; and its platform metrics never arrived | HIGH | **Attach the `-javaagent` to the FORKED JVM, conditionally** | ✅ **`ekyc-platform-infra`** | ✅ **Measured DOWN → UP, and 0 → 78 families** | ✅ **FIXED and merged here** |
 
 **Three fixes for `ekyc-worker` on **PR #34** (`fix/10.9-worker-metrics-endpoint`) —
-still open — and one fix for `ekyc-platform-infra`, which it may.**
+MERGED as `48ef401` — and one fix for `ekyc-platform-infra`, which it may.**
 
-**PR #34 is open, not merged.** Rule 2 below says why that distinction is the whole
-point: a fix that is proved but not merged is not a fix. The handover was accepted and
-the work was done; the merge is Yamin's to make.
+**PR #34 is merged.** Rule 2 below says why that distinction is the whole point: a fix
+that is proved but not merged is not a fix — **and so the only way to close one is to
+merge it, not to write that it was closed.** The handover was accepted, the work was
+done, and the merge followed.
 
 **F-4 is the exception, and it is merged.** It was proved live end to end — a tampered
 row drove the gauge to 0 and the `AuditChainVerificationFailed` alert to
@@ -917,9 +931,10 @@ the alert's runbook prescribes an action nobody can perform. **All three are the
 defect seen from three angles.**
 
 **Rule 2 — a fix that is proved but not merged is not a fix.** Which is why F-6, F-3,
-F-8 and F-5 are recorded as OPEN and why the pilot checklist carries them as blockers.
-**Nothing here was quietly closed.** F-4 is the one that was closed, and it was closed
-by **merging** it — not by editing a document.
+F-8 and F-5 were recorded as OPEN and why the pilot checklist carried them as blockers.
+**Nothing here was quietly closed.** F-3, F-4, F-6 and F-8 were closed by **merging**
+them — not by editing a document. **F-5 remains OPEN, because it is a cross-repo
+architecture decision and not a patch.**
 
 ---
 
