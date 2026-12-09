@@ -239,6 +239,24 @@ services:
       # ---------------------------------------------------------------------------
       - worker-jmx-exporter:/opt/jmx-exporter
       - ../ekyc-worker/observability/jmx-exporter.yml:/opt/jmx-exporter/jmx-exporter.yml:ro
+      # ---------------------------------------------------------------------------
+      # THE DEV WEBHOOK RECEIVER'S CERTIFICATE, ADDED TO THE JDK TRUST STORE.
+      #
+      # The webhook consumer's HTTP client is a plain `HttpClient` with the JDK's
+      # default trust store, so a bank endpoint whose certificate is not signed by a
+      # public CA is REJECTED — and the delivery is recorded as a transport failure.
+      # That is correct behaviour for production: a bank's webhook endpoint has a
+      # publicly-trusted certificate.
+      #
+      # For the local end-to-end proof the receiver uses a self-signed certificate,
+      # which no public trust store contains. So the certificate is imported into a
+      # COPY of the JDK trust store and that copy is mounted over the real one.
+      #
+      # This is a DEV-ONLY arrangement and it is deliberately NOT a trust-all: the
+      # worker still refuses any other untrusted certificate. Regenerate it with
+      # `dev/rebuild-webhook-truststore.sh` after regenerating the receiver's cert.
+      # ---------------------------------------------------------------------------
+      - ../ekyc-platform-infra/dev/webhook-truststore/cacerts:/opt/java/openjdk/lib/security/cacerts:ro
     environment:
       SPRING_PROFILES_ACTIVE: ${SPRING_PROFILES_ACTIVE:-sandbox}
       # NOTE: the JMX exporter's -javaagent flag is NOT set here. It is added by
@@ -451,6 +469,49 @@ services:
     command: ["sh", "-c", "npm ci && npm run dev -- --host 0.0.0.0"]
     ports:
       - "${WEB_DEV_PORT:-5173}:5173"
+    networks:
+      - ekyc
+
+  # ---------------------------------------------------------------------------
+  # THE DEV WEBHOOK RECEIVER — THE BANK'S END OF THE PROOF.
+  #
+  # It is the stand-in for the bank's webhook endpoint: it answers 200 to every
+  # delivery and RECORDS what arrived, so a test can assert on what the bank
+  # actually received rather than on what the worker said it sent. The whole
+  # webhook path is unprovable without it — and it must be HTTPS, because the
+  # worker's HTTP client uses the JDK's default trust store and would reject a
+  # self-signed certificate on plain HTTP with a different, far more confusing
+  # error.
+  #
+  # IT IS DEV-ONLY AND IT IS NOT A TRUST-ALL. The worker still refuses every
+  # certificate that is not in the trust store below; only this one certificate
+  # was added to it. The trust store is a COPY of the JDK's, mounted over the
+  # real one by the `worker` service above, and `dev/rebuild-webhook-truststore.sh`
+  # regenerates both.
+  #
+  # IT LIVES IN THE COMPOSE FILE BECAUSE IT MUST BE REPRODUCIBLE. It was created
+  # by hand with `docker run`, which meant nobody could recreate it: a developer
+  # who ran `docker compose up` got a stack whose webhook path silently did
+  # nothing, and the failure looked like a platform defect rather than a
+  # missing container.
+  #
+  # The `/data` mount is the delivery record, and it is deliberately NOT under
+  # the trust store directory — the trust store is a build artefact that
+  # `rebuild-webhook-truststore.sh` overwrites, and the record is evidence that
+  # must survive a rebuild.
+  # ---------------------------------------------------------------------------
+  webhook-receiver:
+    profiles: ["dev"]
+    image: python:3.12-alpine
+    working_dir: /app
+    command: ["python", "/app/receiver.py"]
+    volumes:
+      - ./dev/webhook-receiver/receiver.py:/app/receiver.py:ro
+      - ./dev/webhook-receiver/data:/data
+      - ./dev/webhook-truststore/receiver-cert.pem:/certs/cert.pem:ro
+      - ./dev/webhook-truststore/receiver-key.pem:/certs/key.pem:ro
+    ports:
+      - "${WEBHOOK_RECEIVER_PORT:-8443}:8443"
     networks:
       - ekyc
 
