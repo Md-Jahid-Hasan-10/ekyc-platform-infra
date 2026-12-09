@@ -151,6 +151,19 @@ services:
       EKYC_REDIS_HOST: ${EKYC_CONTAINER_REDIS_HOST:-redis}
       EKYC_REDIS_PORT: ${REDIS_PORT:-6379}
       EKYC_API_PORT: ${EKYC_API_PORT:-8080}
+      # ---------------------------------------------------------------------------
+      # THE CUSTOMER-FACING WEB URL — THE BASE OF THE HANDOFF URL.
+      #
+      # The API's default is `http://localhost:3000`, and on this machine port
+      # 3000 is GRAFANA. The bank sends its customer to the handoff URL, so the
+      # default would send them to the Grafana dashboard, where `/flow/...`
+      # answers 404. The default is right for nothing.
+      #
+      # This is the HOST-side address on purpose: the handoff URL is opened in
+      # the customer's browser, on the host's network — not inside the compose
+      # network. It must agree with WEB_DEV_PORT below.
+      # ---------------------------------------------------------------------------
+      EKYC_WEB_BASE_URL: ${EKYC_WEB_BASE_URL:-http://localhost:5173}
       EKYC_ENCRYPTION_MASTER_KEY: ${EKYC_ENCRYPTION_MASTER_KEY}
       EKYC_JWT_SECRET: ${EKYC_JWT_SECRET}
       EKYC_LOG_LEVEL: ${EKYC_LOG_LEVEL:-INFO}
