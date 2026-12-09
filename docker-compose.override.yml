@@ -449,21 +449,36 @@ services:
       # silently drifting from what was tested.
       # ---------------------------------------------------------------------------
     environment:
-      # The browser talks to the API through the host, not through the compose
-      # network — the browser runs on the developer's machine.
-      VITE_API_BASE_URL: http://localhost:${EKYC_API_PORT:-8080}
-      # THE DEV SERVER'S PROXY TARGET IS A DIFFERENT ADDRESS FROM THE BROWSER'S.
+      # WHERE THE DEV SERVER PROXIES THE API CALLS TO.
       #
-      # The proxy runs INSIDE this container, so from ITS point of view the API is the
-      # compose service `api` — not `localhost`, which is this container itself. With the
-      # target left at `http://localhost:8080`, every proxied path failed with
-      # `AggregateError [ECONNREFUSED]` and the browser got a bare HTTP 500 while the
-      # API was UP and answering the same path with 200.
+      # This is NOT the browser's URL to the API. The browser calls relative paths
+      # (`/api/...`), and the Vite dev server proxies them to this target -- so
+      # this address is resolved from INSIDE this container.
+      #
+      # It is therefore the compose SERVICE NAME `api`, not `localhost`: inside a
+      # container, `localhost` is the container itself, and a proxy aimed at
+      # `localhost:8080` gets "connection refused". Vite then answers the browser
+      # with a bare `500` in `text/plain`, the browser's API client fails to parse
+      # it as JSON, and the user sees "the server returned a response that was not
+      # a valid envelope" -- a symptom that names the parse failure, not the
+      # refused connection behind it.
       #
       # Measured on 09 Dec 2026 against the running stack: GET /verify/v1/session
       # returned 200 from the API directly and 500 through this proxy, with the same
       # valid session token.
+      #
+      # TWO NAMES FOR THE SAME ADDRESS. `vite.config.ts` reads
+      # `EKYC_DEV_PROXY_TARGET`; the name without the `VITE_` prefix is deliberate,
+      # because Vite only exposes variables prefixed `VITE_` to CLIENT code, and this
+      # one is read by the dev SERVER's proxy, not by the browser bundle.
+      # `VITE_API_PROXY_TARGET` is set to the same value so a build or a run of the
+      # web container against either name resolves to the same upstream.
+      #
+      # `VITE_API_BASE_URL` used to be set here and was read by NOTHING in the
+      # source -- verified by grep on 09 Dec 2026: no `import.meta.env` reference
+      # anywhere under `src/`. It is not carried forward.
       EKYC_DEV_PROXY_TARGET: http://api:${EKYC_API_PORT:-8080}
+      VITE_API_PROXY_TARGET: http://api:${EKYC_API_PORT:-8080}
     # `npm ci` first, then the dev server. The install must finish before
     # vite starts, so the two are chained rather than run as two commands.
     command: ["sh", "-c", "npm ci && npm run dev -- --host 0.0.0.0"]
