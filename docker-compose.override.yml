@@ -434,6 +434,18 @@ services:
       # The browser talks to the API through the host, not through the compose
       # network — the browser runs on the developer's machine.
       VITE_API_BASE_URL: http://localhost:${EKYC_API_PORT:-8080}
+      # THE DEV SERVER'S PROXY TARGET IS A DIFFERENT ADDRESS FROM THE BROWSER'S.
+      #
+      # The proxy runs INSIDE this container, so from ITS point of view the API is the
+      # compose service `api` — not `localhost`, which is this container itself. With the
+      # target left at `http://localhost:8080`, every proxied path failed with
+      # `AggregateError [ECONNREFUSED]` and the browser got a bare HTTP 500 while the
+      # API was UP and answering the same path with 200.
+      #
+      # Measured on 09 Dec 2026 against the running stack: GET /verify/v1/session
+      # returned 200 from the API directly and 500 through this proxy, with the same
+      # valid session token.
+      EKYC_DEV_PROXY_TARGET: http://api:${EKYC_API_PORT:-8080}
     # `npm ci` first, then the dev server. The install must finish before
     # vite starts, so the two are chained rather than run as two commands.
     command: ["sh", "-c", "npm ci && npm run dev -- --host 0.0.0.0"]
