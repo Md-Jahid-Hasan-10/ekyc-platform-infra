@@ -151,6 +151,30 @@ services:
       EKYC_REDIS_HOST: ${EKYC_CONTAINER_REDIS_HOST:-redis}
       EKYC_REDIS_PORT: ${REDIS_PORT:-6379}
       EKYC_API_PORT: ${EKYC_API_PORT:-8080}
+      # ---------------------------------------------------------------------------
+      # THE ADDRESS OF THE WEB APP, AS THE CUSTOMER'S BROWSER SEES IT.
+      #
+      # This is the base of the handoffUrl the API hands to the bank — the link the
+      # bank sends to the customer, and the link the customer opens to start the
+      # journey. So it is a HOST-side address: the customer is on the browser, not
+      # on the compose network.
+      #
+      # WITHOUT IT, THE HANDOFF URL POINTS AT GRAFANA.
+      #
+      # The API's default is `http://localhost:3000` (SessionProperties.webBaseUrl),
+      # and port 3000 is GRAFANA in this stack. The web app is on 5173. So the
+      # handoffUrl the bank received was
+      #
+      #   http://localhost:3000/flow/{sessionId}?code=...
+      #
+      # which is a Grafana dashboard, not the customer journey. The customer clicks
+      # it and lands somewhere that has nothing to do with eKYC.
+      #
+      # The default was wrong because it was written before the stack's ports were
+      # settled, and nothing noticed: the journey scripts read the handoff CODE out
+      # of the response and never opened the URL.
+      # ---------------------------------------------------------------------------
+      EKYC_WEB_BASE_URL: ${EKYC_WEB_BASE_URL:-http://localhost:${WEB_DEV_PORT:-5173}}
       EKYC_ENCRYPTION_MASTER_KEY: ${EKYC_ENCRYPTION_MASTER_KEY}
       EKYC_JWT_SECRET: ${EKYC_JWT_SECRET}
       EKYC_LOG_LEVEL: ${EKYC_LOG_LEVEL:-INFO}
