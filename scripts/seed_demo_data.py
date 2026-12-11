@@ -731,6 +731,42 @@ class Seeder:
             if not is_platform:
                 config_version_id = self.publish_config_version(client_id)
 
+                # ---- the bank's own choice of steps ----
+                #
+                # `client.tenant_kyc_steps` is the TENANT ADMINISTRATOR's toggle: which
+                # of the eight steps this bank asks its customers for. The configuration
+                # version says what the bank has PUBLISHED — the eight steps, their order
+                # and their content — and this says which of them are ON today.
+                #
+                # **WHY THE SEEDER WRITES ALL EIGHT ON, EXPLICITLY.** The API already
+                # treats "no row" as "all eight on", so a demo tenant with no rows would
+                # behave correctly. But the demo tenant is created AFTER the migration
+                # that backfilled the existing tenants — so it has no rows, while every
+                # other tenant in the database has eight. Two tenants that mean the same
+                # thing would look different in the table, and a reader of the table
+                # would have to know the default to understand it. Writing the eight rows
+                # makes the demo bank's state explicit and identical to what the
+                # administrator's own settings page writes.
+                #
+                # **AND WHY THIS IS AN INSERT THAT DOES NOT OVERWRITE.** The seeder
+                # converges: run it twice and the second run must not multiply the rows.
+                # But it must also not UNDO an administrator's choice — a bank that
+                # switched the nomination step off and then had the seeder run would find
+                # the step back on, and every customer who started a journey since would
+                # suddenly be asked a question the bank had stopped asking. So the row is
+                # written ONLY when it does not exist; a row that is already there is left
+                # exactly as the administrator left it.
+                for step in DEMO_STEPS:
+                    cursor.execute(
+                        """
+                        INSERT INTO client.tenant_kyc_steps
+                            (client_id, step_type, enabled, position, created_at, updated_at)
+                        VALUES (%s, %s, true, %s, now(), now())
+                        ON CONFLICT (client_id, step_type) DO NOTHING
+                        """,
+                        (client_id, step["step_type"], step["position"]),
+                    )
+
         self.results.append(
             {
                 "tenant": name,
