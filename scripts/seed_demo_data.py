@@ -175,11 +175,22 @@ DEV_PASSWORD = "DemoPass!2026"
 
 # The steps the demo banks enable, and what each one shows the customer.
 #
-# **WHY THESE STEPS.** They are the steps a customer can complete in a browser
-# without a camera, so the seeded journey can genuinely reach its end. The
-# camera steps — document capture, liveness, face match — are real steps in the
-# platform, but a demo configuration that ends in a camera prompt is a demo a
-# developer cannot finish.
+# **WHY THESE STEPS.** The seeded journey is PHONE_OTP → BRANCH_DETAILS →
+# NID_VERIFICATION → CUSTOMER_INFORMATION → ACCOUNT_TYPE → ACCOUNT_INFORMATION →
+# NOMINEE_INFORMATION → SERVICE_ENROLLMENT → QUESTIONNAIRE: nine steps a
+# customer can complete in a browser, so the seeded journey can genuinely
+# reach its end. The camera steps — liveness, face match — are real steps in
+# the platform, but a demo configuration that ends in a camera prompt is a
+# demo a developer cannot finish.
+#
+# **NID_VERIFICATION IS THE ONE CAMERA STEP HERE, AND IT IS THERE ON PURPOSE.**
+# The customer photographs their national identity document. It is the one
+# camera step the demo keeps because it is the step the customer journey is
+# about, and because the client offers a DEV BYPASS on it — a button that
+# stands in for the photograph so a demonstration can be walked through
+# without a camera. The bypass is a CLIENT affordance: the server accepts
+# whatever the step's `result` payload carries, exactly as it does for every
+# other step.
 #
 # **THE POSITIONS ARE ZERO-BASED, AND PHONE_OTP IS AT ZERO ON PURPOSE.** PRD §5.2
 # makes `PHONE_OTP` a FLOOR: it is always first, always mandatory, and never
@@ -189,6 +200,13 @@ DEV_PASSWORD = "DemoPass!2026"
 # platform would refuse to publish is a payload that will fail the moment a
 # developer publishes a configuration through the API instead of the seeder.
 # So the positions here are the ones the validator accepts.
+#
+# **THE `depends_on` HERE IS THE PLATFORM'S OWN GRAPH, NOT A COPY.** The
+# platform's step registry is what the runtime enforces, and
+# `ModuleConfig.validate` checks a published configuration's `depends_on`
+# against it. `NID_VERIFICATION` requires `PHONE_OTP` in the registry, so it
+# says so here too — a configuration that contradicts the registry is one the
+# publisher would refuse.
 #
 # **THE FAILURE POLICY USES TWO VOCABULARIES, AND BOTH ARE CORRECT.**
 # `failure_policy` (the column) is the PLATFORM's vocabulary — HALT, CONTINUE,
@@ -215,6 +233,11 @@ DEMO_STEPS = [
         # The branches the bank operates. The client RENDERS this list; it
         # cannot offer a branch the bank did not send, and it must not
         # invent one either — so the bank names them here.
+        #
+        # **ALL EIGHT DIVISIONS OF BANGLADESH.** A bank with a division branch in
+        # every division is a bank every customer can be filed under, and a
+        # demo that offers three of the eight is a demo in which the customers
+        # of five divisions are told the branch they live near does not exist.
         "config": {
             "mode": "CUSTOMER_SELECT",
             "branches": [
@@ -232,18 +255,218 @@ DEMO_STEPS = [
                 },
                 {
                     "id": "BRANCH-003",
+                    "name": "রাজশাহী বিভাগীয় শাখা",
+                    "nameEn": "Rajshahi Division",
+                    "district": "রাজশাহী",
+                },
+                {
+                    "id": "BRANCH-004",
+                    "name": "খুলনা বিভাগীয় শাখা",
+                    "nameEn": "Khulna Division",
+                    "district": "খুলনা",
+                },
+                {
+                    "id": "BRANCH-005",
+                    "name": "বরিশাল বিভাগীয় শাখা",
+                    "nameEn": "Barishal Division",
+                    "district": "বরিশাল",
+                },
+                {
+                    "id": "BRANCH-006",
                     "name": "সিলেট বিভাগীয় শাখা",
                     "nameEn": "Sylhet Division",
                     "district": "সিলেট",
+                },
+                {
+                    "id": "BRANCH-007",
+                    "name": "রংপুর বিভাগীয় শাখা",
+                    "nameEn": "Rangpur Division",
+                    "district": "রংপুর",
+                },
+                {
+                    "id": "BRANCH-008",
+                    "name": "ময়মনসিংহ বিভাগীয় শাখা",
+                    "nameEn": "Mymensingh Division",
+                    "district": "ময়মনসিংহ",
                 },
             ],
         },
     },
     {
-        "step_type": "QUESTIONNAIRE",
+        "step_type": "NID_VERIFICATION",
         "position": 2,
         "required": True,
-        "depends_on": [],
+        # The NID photo needs the phone bound first — the phone is what binds
+        # the session to a customer, and an identity check on an unbound
+        # session has nobody to attach the result to. This mirrors the
+        # platform's own registry, and `ModuleConfig.validate` rejects a
+        # config whose `depends_on` contradicts it.
+        "depends_on": ["PHONE_OTP"],
+        "failure_policy": "HALT",
+        # What the client renders on the NID step. The client asks for the
+        # document type so the customer knows which side of the card to show.
+        "config": {
+            "documentTypes": ["NID"],
+            "acceptedFormats": ["image/jpeg", "image/png"],
+        },
+    },
+    {
+        "step_type": "CUSTOMER_INFORMATION",
+        "position": 3,
+        "required": True,
+        # The particulars come after the identity check, because the identity
+        # check is what fills them in. The server PREFILLS the name, the
+        # parents, the date of birth and the address from the NID result
+        # when the document was read — and leaves them EMPTY when the NID was
+        # BYPASSED, because there is nothing to prefill from.
+        "depends_on": ["NID_VERIFICATION"],
+        "failure_policy": "HALT",
+        "config": {
+            "fields": [
+                {"name": "fullName", "label": "পূর্ণ নাম", "labelEn": "Full name",
+                 "required": True, "prefilledFrom": "fullName"},
+                {"name": "fatherName", "label": "পিতার নাম", "labelEn": "Father's name",
+                 "required": True, "prefilledFrom": "fatherName"},
+                {"name": "motherName", "label": "মাতার নাম", "labelEn": "Mother's name",
+                 "required": True, "prefilledFrom": "motherName"},
+                {"name": "spouseName", "label": "স্বামী/স্ত্রীর নাম",
+                 "labelEn": "Spouse's name", "required": False},
+                {"name": "dateOfBirth", "label": "জন্ম তারিখ", "labelEn": "Date of birth",
+                 "required": True, "prefilledFrom": "dateOfBirth", "type": "DATE"},
+                {"name": "gender", "label": "লিঙ্গ", "labelEn": "Gender",
+                 "required": True, "type": "SINGLE_SELECT",
+                 "options": [
+                     {"value": "MALE", "label": "পুরুষ", "labelEn": "Male"},
+                     {"value": "FEMALE", "label": "মহিলা", "labelEn": "Female"},
+                     {"value": "OTHER", "label": "অন্যান্য", "labelEn": "Other"},
+                 ]},
+                {"name": "profession", "label": "পেশা", "labelEn": "Profession",
+                 "required": True},
+                {"name": "monthlyIncome", "label": "মাসিক আয়",
+                 "labelEn": "Monthly income", "required": True, "type": "NUMBER"},
+                {"name": "sourceOfFunds", "label": "আয়ের উৎস",
+                 "labelEn": "Source of funds", "required": True},
+                {"name": "email", "label": "ইমেইল", "labelEn": "Email",
+                 "required": False, "type": "EMAIL"},
+                {"name": "presentAddress", "label": "বর্তমান ঠিকানা",
+                 "labelEn": "Present address", "required": True,
+                 "prefilledFrom": "presentAddress"},
+                {"name": "permanentAddress", "label": "স্থায়ী ঠিকানা",
+                 "labelEn": "Permanent address", "required": False},
+                {"name": "sameAsPresent", "label": "স্থায়ী ঠিকানা বর্তমানের মতো",
+                 "labelEn": "Permanent address is the same as the present address",
+                 "required": False, "type": "BOOLEAN"},
+            ],
+        },
+    },
+    {
+        "step_type": "ACCOUNT_TYPE",
+        "position": 4,
+        "required": True,
+        "depends_on": ["CUSTOMER_INFORMATION"],
+        "failure_policy": "HALT",
+        # The account types the bank offers. The client renders THIS list and
+        # the server validates against IT — so a bank that offers two types
+        # cannot have a customer pick one of the other three.
+        #
+        # The labels come in BOTH languages, the way the rest of the platform's
+        # configuration is written: "labels" is the Bangla label and "labelsEn"
+        # the English one. An English customer must not be shown "সঞ্চয়".
+        "config": {
+            "accountTypes": ["SAVINGS", "CURRENT", "STUDENT", "FIXED_DEPOSIT", "DPS"],
+            "labels": {
+                "SAVINGS": "সঞ্চয়", "CURRENT": "চলতি", "STUDENT": "শিক্ষার্থী",
+                "FIXED_DEPOSIT": "ফিক্সড ডিপোজিট", "DPS": "ডিপিএস",
+            },
+            "labelsEn": {
+                "SAVINGS": "Savings", "CURRENT": "Current", "STUDENT": "Student",
+                "FIXED_DEPOSIT": "Fixed deposit", "DPS": "DPS",
+            },
+        },
+    },
+    {
+        "step_type": "ACCOUNT_INFORMATION",
+        "position": 5,
+        "required": True,
+        "depends_on": ["ACCOUNT_TYPE"],
+        "failure_policy": "HALT",
+        "config": {
+            "currency": "BDT",
+            "currencies": ["BDT", "USD", "EUR"],
+            "modeOfOperation": ["SINGLE", "JOINT"],
+            "statementPreference": ["E_STATEMENT", "PAPER"],
+            "maximumInitialDeposit": 10000000,
+        },
+    },
+    {
+        "step_type": "NOMINEE_INFORMATION",
+        "position": 6,
+        "required": True,
+        "depends_on": ["ACCOUNT_INFORMATION"],
+        "failure_policy": "HALT",
+        # The shares must add up to one hundred — a nomination that accounts
+        # for ninety per cent leaves the bank with a gap it cannot pay out on.
+        # A nominee under eighteen needs a guardian named for them.
+        "config": {
+            "minimumNominees": 1,
+            "maximumNominees": 4,
+            "totalSharePercentage": 100,
+            "guardianAge": 18,
+            "fields": [
+                {"name": "fullName", "label": "নাম", "labelEn": "Full name",
+                 "required": True},
+                {"name": "relationship", "label": "সম্পর্ক", "labelEn": "Relationship",
+                 "required": True},
+                {"name": "dateOfBirth", "label": "জন্ম তারিখ",
+                 "labelEn": "Date of birth", "required": True, "type": "DATE"},
+                {"name": "nidOrBirthCertificateNo", "label": "নিড বা জন্ম নিবন্ধন নম্বর",
+                 "labelEn": "NID or birth certificate number", "required": True},
+                {"name": "address", "label": "ঠিকানা", "labelEn": "Address", "required": True},
+                {"name": "sharePercentage", "label": "শতাংশ",
+                 "labelEn": "Share percentage", "required": True, "type": "NUMBER"},
+                {"name": "guardianName", "label": "অভিভাবকের নাম",
+                 "labelEn": "Guardian's name", "required": False},
+                {"name": "guardianRelationship", "label": "অভিভাবকের সম্পর্ক",
+                 "labelEn": "Guardian's relationship", "required": False},
+            ],
+        },
+    },
+    {
+        "step_type": "SERVICE_ENROLLMENT",
+        "position": 7,
+        "required": True,
+        "depends_on": ["NOMINEE_INFORMATION"],
+        "failure_policy": "HALT",
+        # The services are each a yes or no, and the terms are a box the
+        # customer has to tick. A pre-ticked box is not an agreement.
+        "config": {
+            "services": [
+                {"name": "internetBanking", "label": "ইন্টারনেট ব্যাংকিং",
+                 "labelEn": "Internet banking"},
+                {"name": "mobileBanking", "label": "মোবাইল ব্যাংকিং",
+                 "labelEn": "Mobile banking"},
+                {"name": "debitCard", "label": "ডেবিট কার্ড",
+                 "labelEn": "Debit card"},
+                {"name": "smsBanking", "label": "এসএমএস ব্যাংকিং",
+                 "labelEn": "SMS banking"},
+                {"name": "eStatement", "label": "ই-স্টেটমেন্ট",
+                 "labelEn": "E-statement"},
+            ],
+            "termsAccepted": {
+                "label": "শর্তাবলীতে সম্মতি আছি",
+                "labelEn": "I accept the terms and conditions",
+            },
+        },
+    },
+    {
+        "step_type": "QUESTIONNAIRE",
+        "position": 8,
+        "required": True,
+        # LAST, AND THAT IS THE POINT. The questionnaire asks why the customer
+        # wants the account, and the account-opening steps are what the answer
+        # is about — so it is asked once the customer knows what they are
+        # opening.
+        "depends_on": ["SERVICE_ENROLLMENT"],
         "failure_policy": "HALT",
         # The questions the customer answers. Each one names its own type, so
         # the client can render the right control without a second lookup.
@@ -296,8 +519,20 @@ DEMO_PAYLOAD = {
          "dependsOn": [], "failurePolicy": "RETRY"},
         {"stepType": "BRANCH_DETAILS", "enabled": True, "required": True, "position": 1,
          "dependsOn": [], "failurePolicy": "RETRY"},
-        {"stepType": "QUESTIONNAIRE", "enabled": True, "required": True, "position": 2,
-         "dependsOn": [], "failurePolicy": "RETRY"},
+        {"stepType": "NID_VERIFICATION", "enabled": True, "required": True, "position": 2,
+         "dependsOn": ["PHONE_OTP"], "failurePolicy": "RETRY"},
+        {"stepType": "CUSTOMER_INFORMATION", "enabled": True, "required": True, "position": 3,
+         "dependsOn": ["NID_VERIFICATION"], "failurePolicy": "RETRY"},
+        {"stepType": "ACCOUNT_TYPE", "enabled": True, "required": True, "position": 4,
+         "dependsOn": ["CUSTOMER_INFORMATION"], "failurePolicy": "RETRY"},
+        {"stepType": "ACCOUNT_INFORMATION", "enabled": True, "required": True, "position": 5,
+         "dependsOn": ["ACCOUNT_TYPE"], "failurePolicy": "RETRY"},
+        {"stepType": "NOMINEE_INFORMATION", "enabled": True, "required": True, "position": 6,
+         "dependsOn": ["ACCOUNT_INFORMATION"], "failurePolicy": "RETRY"},
+        {"stepType": "SERVICE_ENROLLMENT", "enabled": True, "required": True, "position": 7,
+         "dependsOn": ["NOMINEE_INFORMATION"], "failurePolicy": "RETRY"},
+        {"stepType": "QUESTIONNAIRE", "enabled": True, "required": True, "position": 8,
+         "dependsOn": ["SERVICE_ENROLLMENT"], "failurePolicy": "RETRY"},
     ],
     "risk": {
         "version": 1,
