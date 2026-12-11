@@ -177,11 +177,20 @@ DEV_PASSWORD = "DemoPass!2026"
 #
 # **WHY THESE STEPS.** The seeded journey is PHONE_OTP → BRANCH_DETAILS →
 # NID_VERIFICATION → CUSTOMER_INFORMATION → ACCOUNT_TYPE → ACCOUNT_INFORMATION →
-# NOMINEE_INFORMATION → SERVICE_ENROLLMENT → QUESTIONNAIRE: nine steps a
-# customer can complete in a browser, so the seeded journey can genuinely
-# reach its end. The camera steps — liveness, face match — are real steps in
-# the platform, but a demo configuration that ends in a camera prompt is a
-# demo a developer cannot finish.
+# NOMINEE_INFORMATION → SERVICE_ENROLLMENT: eight steps a customer can
+# complete in a browser, so the seeded journey can genuinely reach its end.
+# The camera steps — liveness, face match — are real steps in the platform,
+# but a demo configuration that ends in a camera prompt is a demo a developer
+# cannot finish.
+#
+# **THE QUESTIONNAIRE IS NOT ONE OF THEM.** The platform used to ask the
+# customer why they wanted the account, as a ninth and final step. The
+# bank's own account-opening journey does not ask it, so the platform
+# RETIRED it — it is no longer in the step registry, no tenant's
+# configuration carries it, and a customer is never asked it. The step type
+# is still in the contracts' enum and the column is still on the case, so
+# the answers a customer gave while it was still asked are still readable on
+# the cases that have them.
 #
 # **NID_VERIFICATION IS THE ONE CAMERA STEP HERE, AND IT IS THERE ON PURPOSE.**
 # The customer photographs their national identity document. It is the one
@@ -458,41 +467,6 @@ DEMO_STEPS = [
             },
         },
     },
-    {
-        "step_type": "QUESTIONNAIRE",
-        "position": 8,
-        "required": True,
-        # LAST, AND THAT IS THE POINT. The questionnaire asks why the customer
-        # wants the account, and the account-opening steps are what the answer
-        # is about — so it is asked once the customer knows what they are
-        # opening.
-        "depends_on": ["SERVICE_ENROLLMENT"],
-        "failure_policy": "HALT",
-        # The questions the customer answers. Each one names its own type, so
-        # the client can render the right control without a second lookup.
-        "config": {
-            "questions": [
-                {
-                    "id": "purpose",
-                    "type": "SINGLE_SELECT",
-                    "label": "অ্যাকাউন্ট খোলার উদ্দেশ্য কী?",
-                    "labelEn": "What is the purpose of the account?",
-                    "required": True,
-                    "options": [
-                        {"value": "SAVINGS", "label": "সঞ্চয়", "labelEn": "Savings"},
-                        {"value": "CURRENT", "label": "চলতি", "labelEn": "Current"},
-                    ],
-                },
-                {
-                    "id": "occupation",
-                    "type": "TEXT",
-                    "label": "পেশা কী?",
-                    "labelEn": "What is your occupation?",
-                    "required": True,
-                },
-            ],
-        },
-    },
 ]
 
 # The payload's non-step fields — the flow's own settings.
@@ -531,8 +505,6 @@ DEMO_PAYLOAD = {
          "dependsOn": ["ACCOUNT_INFORMATION"], "failurePolicy": "RETRY"},
         {"stepType": "SERVICE_ENROLLMENT", "enabled": True, "required": True, "position": 7,
          "dependsOn": ["NOMINEE_INFORMATION"], "failurePolicy": "RETRY"},
-        {"stepType": "QUESTIONNAIRE", "enabled": True, "required": True, "position": 8,
-         "dependsOn": ["SERVICE_ENROLLMENT"], "failurePolicy": "RETRY"},
     ],
     "risk": {
         "version": 1,
