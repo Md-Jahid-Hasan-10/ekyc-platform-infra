@@ -212,12 +212,18 @@ DEV_PASSWORD = "DemoPass!2026"
 # The steps the demo banks enable, and what each one shows the customer.
 #
 # **WHY THESE STEPS.** The seeded journey is PHONE_OTP → BRANCH_DETAILS →
-# NID_VERIFICATION → CUSTOMER_INFORMATION → ACCOUNT_TYPE → ACCOUNT_INFORMATION →
-# NOMINEE_INFORMATION → SERVICE_ENROLLMENT: eight steps a customer can
-# complete in a browser, so the seeded journey can genuinely reach its end.
-# The camera steps — liveness, face match — are real steps in the platform,
-# but a demo configuration that ends in a camera prompt is a demo a developer
-# cannot finish.
+# NID_VERIFICATION → FACE_VERIFICATION → CUSTOMER_INFORMATION → ACCOUNT_TYPE →
+# ACCOUNT_INFORMATION → NOMINEE_INFORMATION → SERVICE_ENROLLMENT: nine steps a
+# customer can complete in a browser, so the seeded journey can genuinely reach
+# its end. The camera steps — liveness, face match — are real steps in the
+# platform, but a demo configuration that ends in a camera prompt is a demo a
+# developer cannot finish.
+#
+# **WHY FACE_VERIFICATION IS SEEDED.** It is a camera step, but the selfie is
+# the one camera step the customer can always finish: a browser that refuses
+# the camera still has a file-upload fallback, and the bypass is on in the
+# local profile. The step is optional for a tenant — the administrator can
+# switch it off — but it is ON by default, so the seeded journey exercises it.
 #
 # **THE QUESTIONNAIRE IS NOT ONE OF THEM.** The platform used to ask the
 # customer why they wanted the account, as a ninth and final step. The
@@ -350,14 +356,36 @@ DEMO_STEPS = [
         "failure_policy": "HALT",
         # What the client renders on the NID step. The client asks for the
         # document type so the customer knows which side of the card to show.
+        #
+        # **AND BOTH SIDES ARE TAKEN.** The step photographs the front AND the
+        # back of the card, and the client asks for them one at a time.
         "config": {
             "documentTypes": ["NID"],
             "acceptedFormats": ["image/jpeg", "image/png"],
+            "sides": ["FRONT", "BACK"],
+        },
+    },
+    {
+        "step_type": "FACE_VERIFICATION",
+        "position": 3,
+        "required": True,
+        # The selfie comes after the card, because it is a comparison against
+        # the card. The registry says the same thing: `FACE_VERIFICATION`
+        # requires `NID_VERIFICATION`, and a configuration whose `depends_on`
+        # contradicts the registry is one the publisher would refuse.
+        "depends_on": ["NID_VERIFICATION"],
+        "failure_policy": "HALT",
+        # What the client renders on the selfie step. The client opens the
+        # FRONT camera, and the platform has a dev bypass for a machine with
+        # no camera at all.
+        "config": {
+            "acceptedFormats": ["image/jpeg", "image/png"],
+            "side": "SELFIE",
         },
     },
     {
         "step_type": "CUSTOMER_INFORMATION",
-        "position": 3,
+        "position": 4,
         "required": True,
         # The particulars come after the identity check, because the identity
         # check is what fills them in. The server PREFILLS the name, the
@@ -406,7 +434,7 @@ DEMO_STEPS = [
     },
     {
         "step_type": "ACCOUNT_TYPE",
-        "position": 4,
+        "position": 5,
         "required": True,
         "depends_on": ["CUSTOMER_INFORMATION"],
         "failure_policy": "HALT",
@@ -431,7 +459,7 @@ DEMO_STEPS = [
     },
     {
         "step_type": "ACCOUNT_INFORMATION",
-        "position": 5,
+        "position": 6,
         "required": True,
         "depends_on": ["ACCOUNT_TYPE"],
         "failure_policy": "HALT",
@@ -445,7 +473,7 @@ DEMO_STEPS = [
     },
     {
         "step_type": "NOMINEE_INFORMATION",
-        "position": 6,
+        "position": 7,
         "required": True,
         "depends_on": ["ACCOUNT_INFORMATION"],
         "failure_policy": "HALT",
@@ -478,7 +506,7 @@ DEMO_STEPS = [
     },
     {
         "step_type": "SERVICE_ENROLLMENT",
-        "position": 7,
+        "position": 8,
         "required": True,
         "depends_on": ["NOMINEE_INFORMATION"],
         "failure_policy": "HALT",
@@ -531,15 +559,17 @@ DEMO_PAYLOAD = {
          "dependsOn": [], "failurePolicy": "RETRY"},
         {"stepType": "NID_VERIFICATION", "enabled": True, "required": True, "position": 2,
          "dependsOn": ["PHONE_OTP"], "failurePolicy": "RETRY"},
-        {"stepType": "CUSTOMER_INFORMATION", "enabled": True, "required": True, "position": 3,
+        {"stepType": "FACE_VERIFICATION", "enabled": True, "required": True, "position": 3,
          "dependsOn": ["NID_VERIFICATION"], "failurePolicy": "RETRY"},
-        {"stepType": "ACCOUNT_TYPE", "enabled": True, "required": True, "position": 4,
+        {"stepType": "CUSTOMER_INFORMATION", "enabled": True, "required": True, "position": 4,
+         "dependsOn": ["NID_VERIFICATION"], "failurePolicy": "RETRY"},
+        {"stepType": "ACCOUNT_TYPE", "enabled": True, "required": True, "position": 5,
          "dependsOn": ["CUSTOMER_INFORMATION"], "failurePolicy": "RETRY"},
-        {"stepType": "ACCOUNT_INFORMATION", "enabled": True, "required": True, "position": 5,
+        {"stepType": "ACCOUNT_INFORMATION", "enabled": True, "required": True, "position": 6,
          "dependsOn": ["ACCOUNT_TYPE"], "failurePolicy": "RETRY"},
-        {"stepType": "NOMINEE_INFORMATION", "enabled": True, "required": True, "position": 6,
+        {"stepType": "NOMINEE_INFORMATION", "enabled": True, "required": True, "position": 7,
          "dependsOn": ["ACCOUNT_INFORMATION"], "failurePolicy": "RETRY"},
-        {"stepType": "SERVICE_ENROLLMENT", "enabled": True, "required": True, "position": 7,
+        {"stepType": "SERVICE_ENROLLMENT", "enabled": True, "required": True, "position": 8,
          "dependsOn": ["NOMINEE_INFORMATION"], "failurePolicy": "RETRY"},
     ],
     "risk": {
@@ -808,17 +838,17 @@ class Seeder:
                 # ---- the bank's own choice of steps ----
                 #
                 # `client.tenant_kyc_steps` is the TENANT ADMINISTRATOR's toggle: which
-                # of the eight steps this bank asks its customers for. The configuration
-                # version says what the bank has PUBLISHED — the eight steps, their order
+                # of the nine steps this bank asks its customers for. The configuration
+                # version says what the bank has PUBLISHED — the nine steps, their order
                 # and their content — and this says which of them are ON today.
                 #
-                # **WHY THE SEEDER WRITES ALL EIGHT ON, EXPLICITLY.** The API already
-                # treats "no row" as "all eight on", so a demo tenant with no rows would
+                # **WHY THE SEEDER WRITES ALL NINE ON, EXPLICITLY.** The API already
+                # treats "no row" as "all nine on", so a demo tenant with no rows would
                 # behave correctly. But the demo tenant is created AFTER the migration
                 # that backfilled the existing tenants — so it has no rows, while every
-                # other tenant in the database has eight. Two tenants that mean the same
+                # other tenant in the database has nine. Two tenants that mean the same
                 # thing would look different in the table, and a reader of the table
-                # would have to know the default to understand it. Writing the eight rows
+                # would have to know the default to understand it. Writing the nine rows
                 # makes the demo bank's state explicit and identical to what the
                 # administrator's own settings page writes.
                 #
