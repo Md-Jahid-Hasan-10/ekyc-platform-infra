@@ -14,6 +14,25 @@ anything by hand. It also creates the **platform tenant**, which owns no custome
 journey and holds the platform administrator — the one user who onboards other
 tenants.
 
+**THE MAKER AND THE CHECKER ARE ASSIGNED A BRANCH, AND THE ADMINISTRATOR IS
+NOT.** The API enforces branch isolation on the queue: a maker's branch is a
+mandatory predicate in the SQL that reads the queue, not a filter the caller can
+widen, and the decision endpoint refuses a case from another branch. A maker
+with NO assignment row therefore reaches NOTHING — the query is `AND FALSE` for
+them. So a seeded maker with no branch is a demo whose review queue is empty
+for a reason nobody can see from the UI. The assignment is therefore made, from
+the bank's OWN branch list, and the administrators are excluded because their
+reach is every branch of the tenant — an assignment would say something false
+about them.
+
+**AND THE BRANCHES THEMSELVES ARE SEEDED.** The bank's branch list normally
+reaches `client.tenant_branches` through a migration's backfill, which reads
+the tenant's published configuration — and that backfill runs ONCE, at
+migration time. A tenant seeded AFTERWARDS would have no branches at all, and
+the customer's branch-selection step reads the table: the customer would be
+offered nothing and the journey could not be completed. So the seeder writes
+the branches itself, from the same payload the backfill reads.
+
 **WHY IT IS A SCRIPT AND NOT PART OF THE DATABASE INIT.** Because the init
 scripts in `init/` run as the database owner on first boot, and this script
 deliberately does NOT: it writes through the same owner the application uses,
@@ -67,12 +86,29 @@ ARGON2_PARALLELISM = 1
 ARGON2_SALT_LENGTH = 16
 ARGON2_HASH_LENGTH = 32
 
-# The roles a seeded staff user can hold. These are the application's own role
+# # The roles a seeded staff user can hold. These are the application's own role
 # names — a role that does not exist is a role the API will refuse to honour.
 ROLE_MAKER = "MAKER"
 ROLE_CHECKER = "CHECKER"
 ROLE_TENANT_ADMIN = "TENANT_ADMIN"
 ROLE_PLATFORM_ADMIN = "PLATFORM_ADMIN"
+
+# The roles that WORK A QUEUE, and are therefore assigned a branch.
+#
+# **WHY A BRANCH IS MANDATORY FOR A MAKER OR A CHECKER.** The branch is not a
+# convenience filter: the API enforces it in the SQL that reads the queue
+# (a maker's own branch is a mandatory predicate, not a filter the caller can
+# widen), and again in the decision endpoint, which refuses a case from another
+# branch. A maker with NO assignment row therefore reaches NOTHING — the
+# query is `AND FALSE` for them, not "everything". So a seeded maker with no
+# assignment is a demo whose review queue is empty for a reason nobody can
+# see from the UI, and the seeder would be blamed for a rule it never applied.
+#
+# The administrators are NOT in this set. An administrator's reach is every
+# branch of the tenant, and their assignment would be a lie about it — the
+# schema allows it, but the resolver ignores it for an administrator anyway,
+# so writing one would be a row that means nothing.
+BRANCH_WORKING_ROLES = (ROLE_MAKER, ROLE_CHECKER)
 
 # The three tenants. The names are the natural key, so re-running updates.
 #
@@ -689,6 +725,31 @@ class Seeder:
                 (client_id, prefix, key_hash, spec["environment"]),
             )
 
+            # ---- the bank's branches ----
+            #
+            # ONLY FOR A BANK, AND BEFORE THE STAFF — because the staff
+            # assignment below names one of these branches, and a branch
+            # that does not exist yet cannot be assigned.
+            #
+            # **WHY THE SEEDER WRITES THEM AT ALL, WHEN THE MIGRATION BACKFILLS
+            # THEM FROM THE PAYLOAD.** The backfill (`client` V16) reads each
+            # tenant's config payload and copies its branches into the table.
+            # It runs ONCE, at migration time — so it backfilled the tenants
+            # that existed then, and a tenant seeded AFTERWARDS has no rows.
+            # A seed into a database whose migrations are already applied is
+            # the normal case for a developer (the stack comes up, then the
+            # seeder runs), and that tenant would offer its customers NO
+            # branches at all: the customer's branch-selection step reads the
+            # table, finds nothing, and the journey cannot be completed.
+            #
+            # So the seeder writes the branches itself, from the same payload
+            # the backfill reads. The two agree, because they read the same
+            # source — the bank's own configuration — so a tenant seeded
+            # before the migration and a tenant seeded after it end up with
+            # the same branches.
+            if not is_platform:
+                self.seed_branches(cursor, client_id)
+
             # ---- the staff users ----
             users = []
             for email, role in spec["users"]:
@@ -719,7 +780,20 @@ class Seeder:
                     """,
                     (client_id, user_id, role),
                 )
-                users.append((email, role, password_hash))
+
+                # ---- the branch assignment ----
+                #
+                # **WHY THIS IS INSIDE THE USER LOOP AND NOT AFTER IT.** The
+                # assignment is keyed on the USER (`auth.user_branches` has the
+                # primary key `(user_id, client_id)`), and the user id is only
+                # known once the row is in. So the assignment cannot be written
+                # before the user, and it is written per user rather than per
+                # tenant.
+                branch_code = None
+                if role in BRANCH_WORKING_ROLES:
+                    branch_code = self.assign_branch(cursor, client_id, user_id, email)
+
+                users.append((email, role, password_hash, branch_code))
 
             # ---- the published configuration ----
             #
@@ -781,6 +855,131 @@ class Seeder:
             }
         )
         return self.results[-1]
+
+    def seed_branches(self, cursor, client_id):
+        """
+        Writes the bank's own branches into `client.tenant_branches`.
+
+        <p><strong>WHY THIS READS THE PAYLOAD AND NOT A LIST IN THIS SCRIPT.</strong>
+        The bank's branches live in its BRANCH_DETAILS step configuration, and
+        that is where the customer's branch picker gets them from. A second
+        copy of the list here would be a second thing to keep in step with the
+        first — and the branch codes are the identity of a branch, so a
+        disagreement between the two copies would show up as a customer being
+        offered a branch the bank does not operate, or a maker assigned to a
+        branch no case can carry.
+
+        <p><strong>WHY IT IS AN INSERT THAT DOES NOT OVERWRITE.</strong> The
+        seeder converges, and a branch an administrator has CLOSED must stay
+        closed: re-running the seeder must not silently reopen a branch the
+        bank took out of service, because the customer's picker would offer it
+        again. So the row is written only when it does not exist, and a row
+        that is already there keeps the administrator's status and spelling.
+
+        <p><strong>AND WHY IT IS WRITTEN BEFORE THE STAFF.</strong> A maker's
+        assignment names a branch, and the branch has to exist for the
+        assignment to mean anything.
+        """
+        branches = None
+        for step in DEMO_STEPS:
+            if step["step_type"] == "BRANCH_DETAILS":
+                branches = step["config"].get("branches")
+                break
+
+        if not branches:
+            return
+
+        for branch in branches:
+            code = branch.get("id")
+            if not code:
+                continue
+
+            cursor.execute(
+                """
+                INSERT INTO client.tenant_branches
+                    (client_id, code, name, name_en, district, status,
+                     created_at, updated_at)
+                VALUES (%s, %s, %s, %s, %s, 'ACTIVE', now(), now())
+                ON CONFLICT (client_id, code) DO NOTHING
+                """,
+                (
+                    client_id,
+                    code,
+                    branch.get("name") or code,
+                    branch.get("nameEn"),
+                    branch.get("district"),
+                ),
+            )
+
+    def assign_branch(self, cursor, client_id, user_id, email):
+        """
+        Assigns one of the tenant's own branches to a maker or a checker.
+
+        <p><strong>WHY THE BRANCH COMES FROM THE TENANT'S OWN TABLE, AND NOT FROM
+        A CONSTANT IN THIS SCRIPT.</strong> The bank names its branches — that is
+        what `client.tenant_branches` is for, and it is what the customer's
+        branch-selection step renders. A branch code invented here would be a
+        branch the bank does not operate, so the case it files would carry a
+        branch nobody works at, and the maker who could reach it would be
+        reaching a branch the customer could never have chosen. The assignment
+        must name a branch that is REAL for this tenant.
+
+        <p><strong>WHY IT IS THE FIRST ACTIVE BRANCH.</strong> A seeded maker
+        works one branch, and the demo's cases are raised at the first branch
+        (the seeder's own configuration lists BRANCH-001 first), so a maker at
+        BRANCH-001 sees the demo traffic and a maker at BRANCH-008 would see an
+        empty queue — a demo that looks broken. The assignment is therefore the
+        first ACTIVE branch of the tenant, ordered by its code so the choice is
+        deterministic and a re-run does not move people between branches.
+
+        <p><strong>WHY IT IS AN UPDATE, NOT AN INSERT-IF-ABSENT.</strong> The
+        seeder converges on everything else, and this is the same: re-running
+        must leave the assignment where it is. But the branch codes are sorted
+        and the seed is deterministic, so a re-run normally writes the same
+        value back — which also REPAIRS the case where an administrator moved
+        a maker and the seeder's own state was the one true. Either way the
+        row is written through the natural key, so the table never
+        accumulates a second assignment for the same person.
+
+        <p><strong>AND WHEN THE TENANT HAS NO BRANCH AT ALL, NOTHING IS WRITTEN
+        AND THE SEEDER SAYS SO.</strong> A maker with no assignment reaches
+        nothing — so a tenant whose branches have all been closed has a
+        deliberately empty queue, and the operator needs to be told that rather
+        than left to wonder.
+        """
+        cursor.execute(
+            """
+            SELECT code
+            FROM client.tenant_branches
+            WHERE client_id = %s AND status = 'ACTIVE'
+            ORDER BY code
+            LIMIT 1
+            """,
+            (client_id,),
+        )
+        row = cursor.fetchone()
+        if row is None:
+            sys.stderr.write(
+                "WARNING: tenant {} has no ACTIVE branch, so {} was left with no branch "
+                "assignment — a maker or a checker with no assignment reaches NO cases.\n"
+                .format(client_id, email)
+            )
+            return None
+
+        branch_code = row[0]
+
+        cursor.execute(
+            """
+            INSERT INTO auth.user_branches
+                (client_id, user_id, branch_code, created_at, updated_at)
+            VALUES (%s, %s, %s, now(), now())
+            ON CONFLICT (user_id, client_id) DO UPDATE
+            SET branch_code = EXCLUDED.branch_code,
+                updated_at = now()
+            """,
+            (client_id, user_id, branch_code),
+        )
+        return branch_code
 
     def publish_config_version(self, client_id):
         """
@@ -959,8 +1158,10 @@ def main():
         print("{}: {} ({})".format(label, result["tenant"], result["client_id"]))
         print("  API key (send as 'X-API-Key'): {}".format(result["api_key"]))
         print("  key prefix:                  {}".format(result["api_key_prefix"]))
-        for email, role, _ in result["users"]:
+        for email, role, _, branch_code in result["users"]:
             print("  staff user: {:<28} role: {}".format(email, role))
+            if branch_code:
+                print("  {:<28} branch: {}".format("", branch_code))
         print("  staff password (all users):  {}".format(DEV_PASSWORD))
         print("")
     print("=" * 78)
