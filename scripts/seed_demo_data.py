@@ -285,10 +285,31 @@ DEMO_STEPS = [
         # cannot offer a branch the bank did not send, and it must not
         # invent one either — so the bank names them here.
         #
-        # **ALL EIGHT DIVISIONS OF BANGLADESH.** A bank with a division branch in
-        # every division is a bank every customer can be filed under, and a
-        # demo that offers three of the eight is a demo in which the customers
-        # of five divisions are told the branch they live near does not exist.
+        # **THE EIGHT DIVISION BRANCHES, AND THEN THE SIX PLACED ONES.**
+        #
+        # The eight division branches are what the platform seeded before
+        # branches knew a thana, and they are KEPT — with their existing
+        # codes, their existing names and their existing division names.
+        # They are the bank's own data, and an application already filed
+        # under BRANCH-001 must still name BRANCH-001. They are LEGACY: a
+        # customer chooses a district and a thana and then a branch IN that
+        # thana, and a branch with no thana is in none of them — so the
+        # customer is not offered them until an administrator has placed
+        # them. The administrator IS offered them, with a note.
+        #
+        # The six placed branches are what a customer can actually be
+        # filed under today. They sit in REAL districts and REAL thanas
+        # taken from the platform's own reference data
+        # (`client.locations_districts` and `client.locations_thanas`), so
+        # the demo journey walks a cascade that agrees with the country:
+        # a customer in Dhaka picks Dhaka, then picks a thana of Dhaka,
+        # and is offered the branches of that thana.
+        #
+        # The district and the thana are given by CODE and by NAME, and
+        # both are needed: the code is what the platform validates the
+        # answer against, and the name is what a human reads. The thana's
+        # code and name are of the SAME thana — the codes are not guessed
+        # and the names are not invented.
         "config": {
             "mode": "CUSTOMER_SELECT",
             "branches": [
@@ -339,6 +360,66 @@ DEMO_STEPS = [
                     "name": "ময়মনসিংহ বিভাগীয় শাখা",
                     "nameEn": "Mymensingh Division",
                     "district": "ময়মনসিংহ",
+                },
+                {
+                    "id": "BRANCH-101",
+                    "name": "পল্টন শাখা",
+                    "nameEn": "Paltan Branch",
+                    "district": "ঢাকা",
+                    "districtCode": "D01",
+                    "thana": "পল্টন মডেল",
+                    "thanaCode": "D01-0561",
+                    "address": "পল্টন, ঢাকা",
+                },
+                {
+                    "id": "BRANCH-102",
+                    "name": "উত্তরা শাখা",
+                    "nameEn": "Uttara Branch",
+                    "district": "ঢাকা",
+                    "districtCode": "D01",
+                    "thana": "উত্তরা পূর্ব",
+                    "thanaCode": "D01-0576",
+                    "address": "উত্তরা, ঢাকা",
+                },
+                {
+                    "id": "BRANCH-103",
+                    "name": "সাভার শাখা",
+                    "nameEn": "Savar Branch",
+                    "district": "ঢাকা",
+                    "districtCode": "D01",
+                    "thana": "সাভার",
+                    "thanaCode": "D01-0005",
+                    "address": "সাভার, ঢাকা",
+                },
+                {
+                    "id": "BRANCH-104",
+                    "name": "চট্টগ্রাম সদর শাখা",
+                    "nameEn": "Chattogram Sadar Branch",
+                    "district": "চট্টগ্রাম",
+                    "districtCode": "D17",
+                    "thana": "দ্বৈমুরিং",
+                    "thanaCode": "D17-0586",
+                    "address": "দ্বৈমুরিং, চট্টগ্রাম",
+                },
+                {
+                    "id": "BRANCH-105",
+                    "name": "সীতাকুন্ড শাখা",
+                    "nameEn": "Sitakunda Branch",
+                    "district": "চট্টগ্রাম",
+                    "districtCode": "D17",
+                    "thana": "সীতাকুন্ড",
+                    "thanaCode": "D17-0154",
+                    "address": "সীতাকুন্ড, চট্টগ্রাম",
+                },
+                {
+                    "id": "BRANCH-106",
+                    "name": "সিলেট সদর শাখা",
+                    "nameEn": "Sylhet Sadar Branch",
+                    "district": "সিলেট",
+                    "districtCode": "D60",
+                    "thana": "সিলেট সদর",
+                    "thanaCode": "D60-0369",
+                    "address": "সিলেট সদর, সিলেট",
                 },
             ],
         },
@@ -465,7 +546,11 @@ DEMO_STEPS = [
         "failure_policy": "HALT",
         "config": {
             "currency": "BDT",
-            "currencies": ["BDT", "USD", "EUR"],
+            # The platform's currency list is BDT and USD, in that order, and the
+            # server's validator reads this same list — so a currency offered here
+            # can never be refused, and a currency not offered here cannot be
+            # submitted. EUR was dropped: the platform does not offer it.
+            "currencies": ["BDT", "USD"],
             "modeOfOperation": ["SINGLE", "JOINT"],
             "maximumInitialDeposit": 10000000,
         },
@@ -906,6 +991,22 @@ class Seeder:
         <p><strong>AND WHY IT IS WRITTEN BEFORE THE STAFF.</strong> A maker's
         assignment names a branch, and the branch has to exist for the
         assignment to mean anything.
+
+        <p><strong>AND WHY THE LOCATION IS WRITTEN TOO.</strong> The eight
+        division branches have none — they are LEGACY, and the customer is
+        not offered them until an administrator has placed them. The six
+        placed branches carry the district and the thana they are in, and
+        that is what makes them OFFERABLE: a customer picks a district, then
+        a thana of it, and is offered the branches of that thana. A branch
+        without a thana is in no thana, and is in no cascade.
+
+        <p><strong>AND WHY THE LEGACY ROWS ARE NOT GIVEN ONE HERE.</strong>
+        The seeder is the DEMO's seeder, and it converges: it writes what
+        does not exist and leaves what does. An administrator who has
+        placed a legacy branch — given it a district and a thana — has said
+        where that branch is, and a re-run must not undo that. So the
+        legacy rows are written exactly as they always were, and only the
+        placed ones carry a location.
         """
         branches = None
         for step in DEMO_STEPS:
@@ -925,8 +1026,10 @@ class Seeder:
                 """
                 INSERT INTO client.tenant_branches
                     (client_id, code, name, name_en, district, status,
+                     district_code, thana_code, thana, address,
                      created_at, updated_at)
-                VALUES (%s, %s, %s, %s, %s, 'ACTIVE', now(), now())
+                VALUES (%s, %s, %s, %s, %s, 'ACTIVE',
+                        %s, %s, %s, %s, now(), now())
                 ON CONFLICT (client_id, code) DO NOTHING
                 """,
                 (
@@ -935,6 +1038,10 @@ class Seeder:
                     branch.get("name") or code,
                     branch.get("nameEn"),
                     branch.get("district"),
+                    branch.get("districtCode"),
+                    branch.get("thanaCode"),
+                    branch.get("thana"),
+                    branch.get("address"),
                 ),
             )
 
@@ -951,13 +1058,19 @@ class Seeder:
         reaching a branch the customer could never have chosen. The assignment
         must name a branch that is REAL for this tenant.
 
-        <p><strong>WHY IT IS THE FIRST ACTIVE BRANCH.</strong> A seeded maker
-        works one branch, and the demo's cases are raised at the first branch
-        (the seeder's own configuration lists BRANCH-001 first), so a maker at
-        BRANCH-001 sees the demo traffic and a maker at BRANCH-008 would see an
-        empty queue — a demo that looks broken. The assignment is therefore the
-        first ACTIVE branch of the tenant, ordered by its code so the choice is
-        deterministic and a re-run does not move people between branches.
+        <p><strong>WHY IT IS THE FIRST BRANCH A CUSTOMER CAN BE FILED
+        UNDER.</strong> A seeded maker works one branch, and the demo's cases
+        are raised at a branch the customer actually chose — so the maker has
+        to be at a branch the customer could choose. The eight legacy division
+        branches are NOT such a branch: they have no thana, so the customer's
+        cascade cannot reach them, so a case can never carry them, and a maker
+        assigned to one would see an EMPTY QUEUE — a demo that looks broken.
+
+        So the assignment is the first ACTIVE branch that NAMES a thana,
+        ordered by its code so the choice is deterministic and a re-run does
+        not move people between branches. A tenant whose branches are all
+        legacy, or all closed, has no such branch — and then nothing is
+        written and the seeder says so.
 
         <p><strong>WHY IT IS AN UPDATE, NOT AN INSERT-IF-ABSENT.</strong> The
         seeder converges on everything else, and this is the same: re-running
@@ -979,6 +1092,7 @@ class Seeder:
             SELECT code
             FROM client.tenant_branches
             WHERE client_id = %s AND status = 'ACTIVE'
+              AND thana_code IS NOT NULL
             ORDER BY code
             LIMIT 1
             """,
