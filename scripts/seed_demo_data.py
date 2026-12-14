@@ -467,7 +467,6 @@ DEMO_STEPS = [
             "currency": "BDT",
             "currencies": ["BDT", "USD", "EUR"],
             "modeOfOperation": ["SINGLE", "JOINT"],
-            "statementPreference": ["E_STATEMENT", "PAPER"],
             "maximumInitialDeposit": 10000000,
         },
     },
@@ -510,25 +509,23 @@ DEMO_STEPS = [
         "required": True,
         "depends_on": ["NOMINEE_INFORMATION"],
         "failure_policy": "HALT",
-        # The services are each a yes or no, and the terms are a box the
-        # customer has to tick. A pre-ticked box is not an agreement.
+        # The services are each a yes or a no, and each one is required — a
+        # service left unanswered is a service the platform does not know
+        # about.
+        #
+        # **THERE ARE THREE, AND THE TERMS BOX IS NOT ONE OF THEM.** The
+        # customer is asked about internet banking, a debit card and a cheque,
+        # and nothing else. The terms checkbox was removed from the step, so
+        # it is not configured here either.
         "config": {
             "services": [
                 {"name": "internetBanking", "label": "ইন্টারনেট ব্যাংকিং",
                  "labelEn": "Internet banking"},
-                {"name": "mobileBanking", "label": "মোবাইল ব্যাংকিং",
-                 "labelEn": "Mobile banking"},
                 {"name": "debitCard", "label": "ডেবিট কার্ড",
                  "labelEn": "Debit card"},
-                {"name": "smsBanking", "label": "এসএমএস ব্যাংকিং",
-                 "labelEn": "SMS banking"},
-                {"name": "eStatement", "label": "ই-স্টেটমেন্ট",
-                 "labelEn": "E-statement"},
+                {"name": "cheque", "label": "চেক",
+                 "labelEn": "Cheque"},
             ],
-            "termsAccepted": {
-                "label": "শর্তাবলীতে সম্মতি আছি",
-                "labelEn": "I accept the terms and conditions",
-            },
         },
     },
 ]
